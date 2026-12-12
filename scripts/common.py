@@ -79,7 +79,7 @@ def shown_value(totals):
     """(value, adjusted) for the all-time headline: the calculated list value,
     or the owner's declared baseline plus calculated growth since it was set
     (data/value_baseline.json, the same rule as the Mac menu bar and commits.sh)."""
-    calculated = totals.get("listValueUsd", totals["totalCost"])
+    calculated = totals["listValueUsd"] if "listValueUsd" in totals else totals["totalCost"]
     try:
         with open(ROOT / "data" / "value_baseline.json") as f:
             baseline = json.load(f)
@@ -96,6 +96,8 @@ def load_tokens():
 
 def source_total(tokens, label):
     """Sum a source family, including durable/live variants such as cloud-* ."""
+    # The Mac's public aggregate can include usage with no source attribution.
+    tokens = tokens.get("scan", tokens)
     raw_total = sum(
         (source.get("totals") or {}).get("totalTokens", 0) or 0
         for source in tokens.get("sources", [])

@@ -134,8 +134,8 @@ def _build(tokens):
     p.kv("ISSUED", f"{now:%Y-%m-%d %H:%M} UTC")
     p.kv("DATA AS OF", tokens.get("generated_at", "unknown").replace("T", " ").replace("Z", " UTC"))
     p.kv("BILLED TO", "MAX @MAXMONEYCASH")
-    p.kv("SERVED BY", "7 AGENTS + 8-HEAD CLOUD SWARM")
-    p.kv("FLEET", f"local {compact(local_total)} · cloud {compact(cloud_total)}")
+    p.kv("AGENT SCAN", tokens.get("scan", tokens)["generated_at"].replace("T", " ").replace("Z", " UTC"))
+    p.kv("SCANNED", f"local {compact(local_total)} · cloud {compact(cloud_total)}")
     p.rule(heavy=True)
     p.kv("ITEM", "TOKENS", bold=True)
     p.rule()
@@ -149,8 +149,11 @@ def _build(tokens):
             for label, model in CLAUDE_SPLIT:
                 if model_tot.get(model):
                     p.kv(label, f"{model_tot[model]:,}", gap=17)
+    remainder = totals["totalTokens"] - sum(a["totals"].get("totalTokens", 0) for _, a in ordered)
+    if remainder > 0:
+        p.kv("UNATTRIBUTED", f"{remainder:,}")
     p.rule()
-    p.kv("SUBTOTAL", f"{totals['totalTokens']:,} TOK", bold=True)
+    p.kv("ALL-TIME TOTAL", f"{totals['totalTokens']:,} TOK", bold=True)
 
     # ---- granular token ledger ------------------------------------------
     p.rule(heavy=True)
@@ -162,6 +165,9 @@ def _build(tokens):
         out_a = a["totals"].get("outputTokens") or 0
         pct = 100 * out_a / out_total if out_total else 0
         p.kv(f"  · {AGENT_LABELS[name]}", f"{out_a:,} ({pct:.0f}%)", gap=17)
+    remaining_out = out_total - sum(a["totals"].get("outputTokens", 0) for _, a in ordered)
+    if remaining_out > 0:
+        p.kv("  · UNATTRIBUTED", f"{remaining_out:,} ({100 * remaining_out / out_total:.0f}%)", gap=17)
     novels = out_total * 0.75 / 90_000
     p.kv("  ≈ NOVELS WRITTEN", f"{novels:,.0f}", gap=20, color=FAINT)
     p.kv("FRESH INPUT (READ)", f"{totals['inputTokens']:,}")
@@ -174,9 +180,11 @@ def _build(tokens):
         for c in ("inputTokens", "outputTokens", "cacheCreationTokens", "cacheReadTokens")
     )
     if reasoning > 100_000:
-        p.kv("REASONING (DROID)", f"{reasoning:,}", gap=20)
+        p.kv("UNCLASSIFIED", f"{reasoning:,}", gap=20)
     p.rule(heavy=True)
     spend, adjusted = shown_value(totals)
+    if adjusted and "listValueUsd" in totals:
+        p.kv("CALCULATED ESTIMATE", money(totals["listValueUsd"], cents=True))
     p.kv("ADJUSTED VALUE" if adjusted else "LIST VALUE", money(spend, cents=True), bold=True, gap=24)
     months_active = max(len(tokens["monthly"]), 1)
     p.kv("AVG / MONTH", money(spend / months_active, cents=True), gap=20)

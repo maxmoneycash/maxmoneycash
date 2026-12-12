@@ -15,7 +15,7 @@
 
 ## <samp>~ ❯ turbotokens --all-time</samp>
 
-<sub>Live token telemetry across <b>Claude Code · Codex · Hermes Swarm · Cursor · Grok Build · Kimi Code · OpenCode · Droid</b> — pushed hourly from my Mac + cloud swarm (launchd → turbotokens + custom counters) and rendered by GitHub Actions.</sub>
+<sub>All-time tokens and adjusted value come from commits.sh. Turbo Tokens tracks the breakdown by agent and month. <a href="https://commits.sh/maxmoneycash">See current totals →</a></sub>
 
 <br/><br/>
 
@@ -55,6 +55,6 @@
 
 <br/>
 
-<sub><samp>rendered hourly · cards by GitHub Actions · token data via launchd + turbotokens on my mac + hermes swarm telemetry · org work lives at <a href="https://github.com/seammoney">@seammoney</a></samp></sub>
+<sub><samp>GitHub Actions refreshes these cards after each data push and hourly · org work lives at <a href="https://github.com/seammoney">@seammoney</a></samp></sub>
 
 </div>

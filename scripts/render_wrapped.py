@@ -25,7 +25,7 @@ def render(gh, tokens):
     agents = tokens["agents"]
     first = datetime.datetime.strptime(tokens["monthly"][0]["period"], "%Y-%m")
     last = datetime.datetime.strptime(tokens["monthly"][-1]["period"], "%Y-%m")
-    now = datetime.datetime.now(datetime.timezone.utc)
+    as_of = tokens["generated_at"][:16].replace("T", " ")
 
     total_str = f"{totals['totalTokens']:,}"
     novels = totals["outputTokens"] * 0.75 / 90_000
@@ -50,7 +50,7 @@ def render(gh, tokens):
         f'<text x="{W / 2}" y="276" text-anchor="middle" font-size="{size}" '
         f'font-weight="700" fill="{t["phosphor"]}">{total_str}</text>'
         f'<text x="{W / 2}" y="316" text-anchor="middle" font-size="15" letter-spacing="4" '
-        f'fill="{t["muted"]}">TOKENS ACROSS SIX CODING AGENTS · {esc(money(spend))} BURNED{" (ADJUSTED)" if adjusted else ""}</text>'
+        f'fill="{t["muted"]}">ALL-TIME TOKENS · {esc(money(spend))} {"ADJUSTED" if adjusted else "ESTIMATED"} VALUE</text>'
     )
 
     # agent split stacked bar
@@ -59,7 +59,8 @@ def render(gh, tokens):
         agents.items(), key=lambda kv: -(kv[1]["totals"].get("totalTokens") or 0)
     )
     x = bar_x
-    grand = totals["totalTokens"] or 1
+    # The bar shows the agent scan, whose coverage differs from the Mac total.
+    grand = sum(a["totals"].get("totalTokens") or 0 for _, a in order) or 1
     for name, a in order:
         v = a["totals"].get("totalTokens") or 0
         if not v:
@@ -115,7 +116,7 @@ def render(gh, tokens):
         f'<line x1="70" y1="582" x2="{W - 70}" y2="582" stroke="{t["border"]}"/>'
         f'<text x="70" y="606" font-size="11" fill="{t["muted"]}">github.com/maxmoneycash</text>'
         f'<text x="{W - 70}" y="606" text-anchor="end" font-size="11" fill="{t["muted"]}">'
-        f'audited from raw agent logs · rendered {now:%Y-%m-%d}</text>'
+        f'chart shows named agents only · commits.sh totals as of {esc(as_of)} UTC</text>'
     )
 
     svg = f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" font-family="{MONO}">

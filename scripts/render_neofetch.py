@@ -60,8 +60,9 @@ def render(gh, tokens):
     spend, adjusted = shown_value(totals)
     agents = tokens["agents"]
     cloud_total = source_total(tokens, "cloud")
-    local_total = source_total(tokens, "local")
-    cloud_pct = 100 * cloud_total / totals["totalTokens"] if totals["totalTokens"] else 0
+    scanned = tokens.get("scan", tokens)["totals"]["totalTokens"]
+    cloud_pct = 100 * cloud_total / scanned if scanned else 0
+    as_of = tokens["generated_at"][:16].replace("T", " ")
 
     W = 940
     ascii_x, ascii_y, line_h = 42, 92, 15
@@ -82,7 +83,7 @@ def render(gh, tokens):
         ("GPU", f"Codex (OpenAI) — {compact(agents['codex']['totals']['totalTokens'])} tok"),
         ("Memory", f"{compact(totals['cacheReadTokens'])} cache-read tokens"),
         ("Disk", f"{compact(totals['totalTokens'])} tokens all-time"),
-        ("Battery", f"{money(spend)} burned{' (adjusted)' if adjusted else ''}, still at 100%"),
+        ("Battery", f"{money(spend)} {'adjusted' if adjusted else 'estimated'} value, still at 100%"),
     ]
 
     rows = [
@@ -112,7 +113,7 @@ def render(gh, tokens):
     chip_w, chip_h, gap = 199, 80, 16
     chips = [
         ("TOKENS ALL-TIME", f"{totals['totalTokens']:,}", t["phosphor"]),
-        ("COMPUTE BURNED · ADJ" if adjusted else "COMPUTE BURNED", money(spend), t["amber"]),
+        ("ADJUSTED VALUE" if adjusted else "ESTIMATED VALUE", money(spend), t["amber"]),
         ("PUBLIC REPOS", str(user["public_repos"]), t["value"]),
         ("FOLLOWERS", str(user["followers"]), APPLE_STRIPES[4]),
     ]
@@ -167,6 +168,7 @@ def render(gh, tokens):
 <rect width="{W}" height="{H}" rx="14" fill="url(#bg)" stroke="{t['border']}"/>
 <circle cx="26" cy="26" r="7" fill="#ff5f56"/><circle cx="48" cy="26" r="7" fill="#ffbd2e"/><circle cx="70" cy="26" r="7" fill="#27c93f"/>
 <text x="{W / 2}" y="31" text-anchor="middle" font-size="13" fill="{t['muted']}">max@maxmoneycash: ~/neofetch</text>
+<text x="{W - 32}" y="31" text-anchor="end" font-size="12" fill="{t['muted']}">{esc(as_of)} UTC</text>
 <line x1="0" y1="46" x2="{W}" y2="46" stroke="{t['border']}"/>
 <g opacity="0.55">{_ascii_block(ascii_x, ascii_y, line_h, 13, ' filter="url(#glow)"')}</g>
 {_ascii_block(ascii_x, ascii_y, line_h, 13)}

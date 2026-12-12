@@ -1,7 +1,11 @@
 """Orchestrates all card renderers. Run from repo root or scripts/."""
+import datetime
+import json
+import math
+import pathlib
 import re
 import sys
-import pathlib
+import urllib.request
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
@@ -13,6 +17,50 @@ import render_wrapped
 import render_receipt
 import render_tokens
 from common import LOGIN, gh_api, load_tokens
+
+
+def commits_snapshot(scan, report):
+    """Use the same accepted counters as the Mac, only for display.
+
+    The scanner owns the agent and period breakdowns. Never write the public
+    projection back into its ledger, which is also an input to Mac uploads.
+    """
+    if report.get("handle") != LOGIN or report.get("connected") is not True:
+        raise ValueError("No public Commits report for this profile")
+    updated = datetime.datetime.fromisoformat(report["updated"].replace("Z", "+00:00"))
+    if updated.tzinfo is None:
+        raise ValueError("Missing Commits report timezone")
+    raw = report["tokens"]
+    totals = {
+        "totalTokens": raw["total"],
+        "inputTokens": raw["input_total"],
+        "outputTokens": raw["output_total"],
+        "cacheReadTokens": raw["cache_read_total"],
+        "cacheCreationTokens": raw["cache_write_total"],
+    }
+    if any(type(v) is not int or v < 0 for v in totals.values()) or not totals["totalTokens"]:
+        raise ValueError("Invalid Commits counters")
+    if any(v > totals["totalTokens"] for v in totals.values()):
+        raise ValueError("Commits bucket exceeds the all-time total")
+    # Mac publicCost uses list value. shown_value applies the owner's personal
+    # baseline exactly once, after this step.
+    value = raw["list_value_usd_total"]
+    if type(value) not in (float, int) or not math.isfinite(value) or value < 0:
+        raise ValueError("Invalid Commits list value")
+    totals["listValueUsd"] = value
+    return {
+        **scan,
+        "scan": scan,
+        "generated_at": updated.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "totals": totals,
+    }
+
+
+def fetch_snapshot(scan):
+    # No GitHub credentials on this public request. A failed read must leave
+    # the last published cards intact instead of reverting to scanner totals.
+    with urllib.request.urlopen(f"https://commits.sh/api/usage?handle={LOGIN}", timeout=15) as response:
+        return commits_snapshot(scan, json.load(response))
 
 
 def fetch_github():
@@ -64,18 +112,23 @@ def build_token_combos():
     write_svg("tokens-stack.svg", stack)
 
 
-def main():
-    gh = fetch_github()
-    tokens = load_tokens()
+def render_compute(gh, tokens):
     render_neofetch.render(gh, tokens)
     receipt_h = render_receipt.natural_height(gh, tokens)
     ops_h = render_tokens.render(gh, tokens, target_h=receipt_h)
     render_receipt.render(gh, tokens, target_h=ops_h)
     build_token_combos()
-    render_heatmaps.render(gh, tokens)
-    render_market.render(gh, tokens)
-    render_holdings.render(gh, tokens)
     render_wrapped.render(gh, tokens)
+
+
+def main():
+    gh = fetch_github()
+    scan = load_tokens()
+    render_heatmaps.render(gh, scan)
+    render_market.render(gh, scan)
+    if "<!-- HOLDINGS:START -->" in render_holdings.README.read_text():
+        render_holdings.render(gh, scan)
+    render_compute(gh, fetch_snapshot(scan))
     print("all cards rendered")
 
 

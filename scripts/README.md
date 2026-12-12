@@ -1,17 +1,20 @@
 # How the README stats stay fresh
 
-GitHub Actions only **renders** the cards. The numbers come from `ccusage` reading
-local agent logs on the Mac, written to `data/tokens.json`, and pushed. Three
-layers keep that push happening so the README never silently freezes:
+GitHub Actions takes one public commits.sh snapshot per render. The header,
+receipt, token dashboard and Wrapped card share its all-time counts and list
+value. The renderer applies `data/value_baseline.json` once for the adjusted
+value. Each receipt shows the report time and the separate agent scan time.
+
+Turbo Tokens supplies the agent, model and period breakdowns from
+`data/tokens.json`. The public totals never feed back into that file. If the
+public report is unavailable, the workflow stops before publishing so the
+last successfully rendered cards stay in place.
 
 | Layer | Trigger | Covers |
 |---|---|---|
 | **Per-session hook** | Claude Code `SessionEnd` | Updates right after each coding session — the work you just did |
-| **launchd interval** | every 6h + on wake/boot | Catch-up if the Mac slept through a window, or coding happened outside Claude Code |
-| **Freshness guard** | inside `readme.yml` | Opens a GitHub issue if `tokens.json` goes >48h stale |
-
-All three run the same `collect_tokens.sh`, which no-ops when the data is
-unchanged, so overlapping triggers are cheap.
+| **launchd interval** | every 15 minutes on this Mac | Runs the collector, which can skip a push when little has changed |
+| **Freshness guard** | inside `readme.yml` | Opens a GitHub issue if `tokens.json` goes >8h stale |
 
 ## One-time setup on the Mac
 

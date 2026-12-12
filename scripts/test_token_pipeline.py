@@ -13,7 +13,11 @@ import sys
 import tempfile
 import unittest
 import urllib.error
+import xml.etree.ElementTree as ET
 from collections import defaultdict
+from unittest.mock import patch
+
+import update_readme
 
 
 ROOT = pathlib.Path(__file__).resolve().parent
@@ -248,6 +252,61 @@ class CollectorSandbox:
 
 
 class TokenPipelineTests(unittest.TestCase):
+    def test_commits_report_drives_every_card_without_changing_the_scan(self):
+        # The list value and reported cost intentionally differ. The menu bar
+        # applies its adjustment to the list value, once.
+        report = {
+            "handle": "maxmoneycash", "connected": True, "updated": "2026-12-12T22:58:03.978Z",
+            "tokens": {"total": 251359387638, "input_total": 2867419721,
+                       "output_total": 1143596594, "cache_read_total": 244507239443,
+                       "cache_write_total": 2800189308, "cost_usd_total": 177382.03,
+                       "list_value_usd_total": 177853.91927851242},
+        }
+        scan = common.load_tokens()
+        original = json.dumps(scan)
+        gh = {"user": {"created_at": "2018-02-01T00:00:00Z", "public_repos": 143,
+                       "followers": 155}, "stars": 46}
+        with patch.object(update_readme.urllib.request, "urlopen",
+                          return_value=io.BytesIO(json.dumps(report).encode())) as get:
+            snapshot = update_readme.fetch_snapshot(scan)
+        get.assert_called_once_with("https://commits.sh/api/usage?handle=maxmoneycash", timeout=15)
+        self.assertEqual(common.source_total(snapshot, "local"), common.source_total(scan, "local"))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / "data").mkdir()
+            (root / "data/value_baseline.json").write_text(json.dumps({
+                "value": 192000, "calculatedAtSet": 118686.69608380074,
+            }))
+            with patch("common.ROOT", root), patch("common.ASSETS", root / "assets"):
+                update_readme.render_compute(gh, snapshot)
+            for name in ("neofetch", "receipt", "token-ops", "tokens-row", "tokens-stack", "wrapped"):
+                svg = ET.parse(root / "assets" / f"{name}.svg")
+                text = " ".join(svg.getroot().itertext())
+                self.assertIn("251,359,387,638", text, name)
+                if name != "token-ops":
+                    self.assertIn("$251,167", text, name)
+                    self.assertIn("2026-12-12 22:58", text, name)
+                if name in ("receipt", "tokens-row", "tokens-stack"):
+                    self.assertIn("$177,853.92", text)
+                    self.assertIn("$251,167.22", text)
+                    self.assertIn("244,507,239,443", text)
+        self.assertEqual(json.dumps(scan), original)
+
+    def test_bad_commits_report_cannot_replace_the_last_cards(self):
+        base = {"handle": "maxmoneycash", "connected": True, "updated": "2026-12-12T22:58:03Z"}
+        tokens = {"total": 120, "input_total": 20, "output_total": 10,
+                  "cache_read_total": 70, "cache_write_total": 20, "list_value_usd_total": 10}
+        for change in ({"handle": "other"}, {"connected": False}, {"updated": "invalid"},
+                       {"tokens": {**tokens, "total": True}}, {"tokens": {**tokens, "total": 0}},
+                       {"tokens": {**tokens, "list_value_usd_total": float("nan")}},
+                       {"tokens": {**tokens, "output_total": -1}},
+                       {"tokens": {**tokens, "cache_read_total": 121}}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                update_readme.commits_snapshot({}, {**base, "tokens": tokens, **change})
+        with patch.object(update_readme.urllib.request, "urlopen", side_effect=TimeoutError):
+            with self.assertRaises(TimeoutError):
+                update_readme.fetch_snapshot({})
+
     def test_same_model_quote_does_not_swallow_unquoted_source_tokens(self):
         rows = [
             {"modelName": "gpt-6-sol", **usage_row((1_000_000, 0, 0, 0), 2)},
