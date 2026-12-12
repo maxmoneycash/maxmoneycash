@@ -47,21 +47,6 @@
 
 <picture><source media="(prefers-color-scheme: light)" srcset="https://commits.sh/api/badge?handle=maxmoneycash&style=code-lands&theme=light&v=48931145877"/><img src="https://commits.sh/api/badge?handle=maxmoneycash&style=code-lands&theme=dark&v=48931145877" width="100%" alt="When the code lands: commits by weekday and hour"/></picture>
 
-## <samp>~ ❯ ls ~/projects --holdings</samp>
-
-<sub>Hand-picked deploy screenshots + 52-week commit velocity per repo — click any to open the live app.</sub>
-
-<!-- HOLDINGS:START -->
-<p align="center">
-<a href="https://github.com/seammoney/cash-orderbook"><img src="./assets/holding-cash-orderbook.svg?v=48931145877" width="400" alt="cash-orderbook"/></a>
-<a href="https://datacenter-globe.vercel.app"><img src="./assets/holding-datacenter-globe.svg?v=48931145877" width="400" alt="datacenter-globe"/></a>
-<a href="https://cipher-payoff-atlas.vercel.app"><img src="./assets/holding-options-payoff-motion.svg?v=48931145877" width="400" alt="options-payoff-motion"/></a>
-<a href="https://ohlone-unicode.vercel.app"><img src="./assets/holding-ohlone-unicode.svg?v=48931145877" width="400" alt="ohlone-unicode"/></a>
-<a href="https://decibel-presentation.vercel.app"><img src="./assets/holding-decibel-evolution.svg?v=48931145877" width="400" alt="decibel-evolution"/></a>
-<a href="https://nipahscan.vercel.app"><img src="./assets/holding-NIPAHSCAN.svg?v=48931145877" width="400" alt="NIPAHSCAN"/></a>
-</p>
-<!-- HOLDINGS:END -->
-
 ## <samp>~ ❯ wrapped --share</samp>
 
 <img src="./assets/wrapped.svg?v=48931145877" width="100%" alt="year in tokens — annual compute report"/>
