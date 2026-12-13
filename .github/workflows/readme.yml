@@ -31,6 +31,7 @@ jobs:
       - name: Test card pipeline
         run: |
           python scripts/test_token_pipeline.py
+          python scripts/test_model_pricing.py
           python scripts/test_cachebust_readme.py
 
       - name: Render cards

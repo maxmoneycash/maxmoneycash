@@ -1626,6 +1626,25 @@ class TokenPipelineTests(unittest.TestCase):
             self.assertIn("guard accepts", result.stdout, result.stdout + result.stderr)
             self.assertNotIn("agent total dropped", result.stdout)
 
+    def test_strict_pricing_keeps_published_ledger_when_a_month_is_repriced(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            box = CollectorSandbox(tmp, stale_ledger(total=1_000))
+            fake = self.fake_counter(box, codex_fails=False)
+            audit = box.tmp / "audit"
+            options = {"CCUSAGE": str(fake), "TOKENSTATS_AUDIT_DIR": str(audit)}
+            first = box.run(**options)
+            self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+            ledger = json.loads((audit / "tokens.json").read_text())
+            ledger["monthly"][0]["modelBreakdowns"][0]["listValue"] += 50
+            (box.repo / "data/tokens.json").write_text(json.dumps(ledger))
+            before = box.digest("tokens.json")
+            second = box.run(**options, TOKENSTATS_STRICT_PRICING="1")
+            self.assertNotEqual(second.returncode, 0)
+            self.assertIn("unchanged token counts", second.stderr)
+            self.assertNotIn("guard accepts", second.stdout)
+            self.assertEqual(before, box.digest("tokens.json"))
+            self.assertNotEqual(json.loads((audit / "tokens.json").read_text()), ledger)
+
     def test_collector_aborts_on_corrupt_cursor_cache_before_rewriting_ledger(self):
         with tempfile.TemporaryDirectory() as tmp:
             box = CollectorSandbox(tmp, stale_ledger(total=1_000))

@@ -16,6 +16,30 @@ last successfully rendered cards stay in place.
 | **launchd interval** | every 15 minutes on this Mac | Runs the collector, which can skip a push when little has changed |
 | **Freshness guard** | inside `readme.yml` | Opens a GitHub issue if `tokens.json` goes >8h stale |
 
+## Checking price changes
+
+The collector keeps the scanner's positive quotes. For usage without a
+quote, it checks the model rate in `model_pricing.py` first, then the family
+estimate. Token counts are independent of the rates. List value estimates
+what the usage would cost at API rates and can change after a scanner update.
+
+Before replacing the ledger, the collector warns when a model first uses a
+family estimate or has usage with no known price. It also compares each model
+and month with the previous ledger. A change over half a cent triggers a
+warning if the token counts are identical, or if the estimate fell while
+every token category held steady or grew. A separate check catches drops
+in all-time value while the total token count holds steady or grows, even
+if model names changed.
+
+By default warnings go to stderr and collection continues. Set
+`TOKENSTATS_STRICT_PRICING=1` to keep the existing ledger on any warning.
+Use `TOKENSTATS_AUDIT_DIR` outside the checkout to retain the candidate for
+review without publishing. To compare two files offline, run
+
+```bash
+python3 scripts/check_pricing.py --strict data/tokens.json /path/to/candidate.json
+```
+
 ## One-time setup on the Mac
 
 ```bash

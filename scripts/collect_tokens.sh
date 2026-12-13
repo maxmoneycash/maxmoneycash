@@ -74,6 +74,8 @@ log() { echo "[$(date -u +%H:%M:%S)] $*"; }
 #   TOKENSTATS_STRICT_SCANS=1      abort before building if any scan failed or
 #                                  timed out (a partial scan must never be
 #                                  frozen into a baseline; make_purge_baseline.py)
+#   TOKENSTATS_STRICT_PRICING=1    stop on new unpriced models, family estimates
+#                                  or repricing of existing monthly usage
 #   TOKENSTATS_PURGE_BASELINE=none build without data/local-purge-baseline.json
 #   TOKENSTATS_SCAN_TIMEOUT=<sec>  per-scan deadline (default 900)
 AUDIT_DIR="${TOKENSTATS_AUDIT_DIR:-}"
@@ -357,6 +359,14 @@ if [ -n "$AUDIT_DIR" ]; then
   cp "$TMP/tokens.out" "$AUDIT_DIR/tokens.json"
   cp "$SCAN_FAILURES" "$AUDIT_DIR/scan-failures.txt"
   cp "$SCAN_TIMES" "$AUDIT_DIR/scan-times.txt"
+fi
+
+# Check before replacing the published ledger. Preserve the candidate for
+# review in audit mode even if strict pricing rejects it.
+if [ "${TOKENSTATS_STRICT_PRICING:-0}" = 1 ]; then
+  python3 "$REPO_DIR/scripts/check_pricing.py" --strict data/tokens.json "$TMP/tokens.out"
+else
+  python3 "$REPO_DIR/scripts/check_pricing.py" data/tokens.json "$TMP/tokens.out"
 fi
 
 # --- safety: all-time totals normally only grow; a drop = a collection glitch.

@@ -1,12 +1,10 @@
 """Published model prices with legacy family estimates for unlisted models.
 
-Faithful port of commit-markets/web/src/lib/modelPricing.ts so the README
-pipeline and commits.sh compute the same list-price equivalent. Keep these
-rates aligned with that table and the Mac's UsageCostEstimator.swift.
+Keep these rates aligned with commit-markets/web/src/lib/modelPricing.ts,
+the Mac's UsageCostEstimator.swift and the bundled Turbo Tokens scanner.
 
 Two different numbers, deliberately kept apart:
-  * cost      — what the provider actually reported. Subscription plans
-                (Codex, Kimi, Grok, Hermes) report 0.
+  * cost      — what the scanner reported, which may itself be an estimate.
   * listValue — cost, plus a reference quote for the rows that reported 0.
                 What the same tokens would have cost at published API rates.
 """
@@ -36,7 +34,9 @@ REFERENCE = {
 # Standard API rates verified 2026-10-27; short-TTL cache writes.
 # https://platform.claude.com/docs/en/about-claude/pricing
 # https://developers.openai.com/api/docs/pricing
-# Keep UsageCostEstimator.swift and web/modelPricing.ts aligned.
+# Fable 5.2, Astra 6.2/6.3 and Sol 6.2 use the standard per-token rates
+# from Turbo Tokens v1.3.0's LiteLLM input, converted to USD per million.
+# https://github.com/BerriAI/litellm/blob/04f1b9478b7c52c3eb44930ea54b8b4d72d74a9f/model_prices_and_context_window.json
 MODEL_REFERENCE = {
     "claude-opus-5-5-fast": (8, 40, 0.4, 10),
     "claude-opus-5-5": (4, 20, 0.2, 5),
@@ -47,6 +47,7 @@ MODEL_REFERENCE = {
     "claude-opus-4-7": (5, 25, 0.5, 6.25),
     "claude-opus-4-6": (5, 25, 0.5, 6.25),
     "claude-opus-4-5": (5, 25, 0.5, 6.25),
+    "claude-fable-5-2": (8, 40, 0.2, 10),
     "claude-fable-5-1": (10, 50, 0.25, 12.5),
     "claude-fable-5": (10, 50, 1, 12.5),
     "claude-sonnet-5-5": (2, 10, 0.1, 2.5),
@@ -54,6 +55,9 @@ MODEL_REFERENCE = {
     "claude-haiku-4-5": (1, 5, 0.1, 1.25),
     # Short-context reference; the ledger preserves quoted long-prompt costs.
     "claude-haiku-5-5": (0.1, 0.5, 0.01, 0.125),
+    "gpt-6.3-astra": (8, 40, 0.4, 10),
+    "gpt-6.2-astra": (8, 40, 0.4, 10),
+    "gpt-6.2-sol": (2, 10, 0.1, 2.5),
     "gpt-6-astra": (10, 50, 1, 12.5),
     "gpt-6-sol": (2, 10, 0.2, 2.5),
     "gpt-6.1-sol": (2, 10, 0.1, 2.5),
@@ -70,11 +74,8 @@ MODEL_PATTERN = re.compile(
 )
 
 
-def reference_price(raw):
-    """Prefer a published model rate; keep legacy estimates for unlisted ids."""
-    family = family_of(raw)
-    if family == "free":
-        return REFERENCE[family]
+def model_price(raw):
+    """Return the model-specific rate, if available."""
     if isinstance(raw, str):
         normalized = re.sub(r"claude-(\d+(?:[.-]\d+)?)-(opus|sonnet|haiku)",
                             r"claude-\2-\1", raw.lower())
@@ -85,7 +86,15 @@ def reference_price(raw):
                 name = name.replace(".", "-")
             if name in MODEL_REFERENCE:
                 return MODEL_REFERENCE[name]
-    return REFERENCE.get(family)
+    return None
+
+
+def reference_price(raw):
+    """Prefer a published model rate; keep legacy estimates for unlisted ids."""
+    family = family_of(raw)
+    if family == "free":
+        return REFERENCE[family]
+    return model_price(raw) or REFERENCE.get(family)
 
 
 def family_of(raw):
