@@ -199,7 +199,7 @@ def price_model_breakdowns(month):
             if raw_totals[name][c] else 0
             for c in COMPONENTS
         }
-        row["listValue"] = row["cost"] + reference_cost(name, components)
+        row["listValue"] = row["cost"] + reference_cost(name, components, month.get("period"))
     return rows
 
 

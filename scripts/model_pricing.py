@@ -38,6 +38,15 @@ REFERENCE = {
 # from Turbo Tokens v1.3.0's LiteLLM input, converted to USD per million.
 # https://github.com/BerriAI/litellm/blob/04f1b9478b7c52c3eb44930ea54b8b4d72d74a9f/model_prices_and_context_window.json
 MODEL_REFERENCE = {
+    # Turbo Tokens, turbotokens-core/src/pricing.rs. Flash switches at
+    # 2027-01-01 UTC. Use the usage period, never the time of a rescan.
+    "gemini-3.8-flash": (0.75, 3.75, 0.075, 0.75),
+    "gemini-4-argon": (4, 20, 0.2, 5),
+    "gemini-4-carbon": (4, 20, 0.2, 5),
+    "gemini-4-hydrogen": (1.5, 7.5, 0.075, 1.875),
+    "gemini-4-neon": (3, 15, 0.15, 3.75),
+    # The pinned meta/muse-ember-1.1 entry explicitly quotes zero.
+    "muse-ember-1.1": (0, 0, 0, 0),
     "claude-opus-5-5-fast": (8, 40, 0.4, 10),
     "claude-opus-5-5": (4, 20, 0.2, 5),
     "claude-opus-5-fast": (10, 50, 1, 12.5),
@@ -74,9 +83,33 @@ MODEL_PATTERN = re.compile(
 )
 
 
-def model_price(raw):
+# Antigravity's generator and step metadata pair numeric IDs with labels.
+# Older counters emitted model_placeholder_mN for numeric ID 1000 + N.
+# Keep the original key in the ledger. Resolve only for pricing.
+ANTIGRAVITY_PRICES = {
+    "model_placeholder_m318": "gemini-3.8-flash",
+    "model_placeholder_m402": "claude-opus-5-5",
+    "model_placeholder_m417": "gemini-4-argon",
+    "model_placeholder_m427": "gemini-4-carbon",
+    "model_placeholder_m525": "gemini-4-hydrogen",
+    "model_placeholder_m530": "gemini-4-hydrogen",
+    "model_placeholder_m531": "gemini-4-hydrogen",
+    "model_placeholder_m532": "gemini-4-neon",
+    "model_placeholder_m533": "gemini-4-neon",
+    "model_placeholder_m534": "gemini-4-neon",
+    "model_placeholder_m535": "gemini-4-neon",
+}
+
+
+def model_price(raw, period=None):
     """Return the model-specific rate, if available."""
     if isinstance(raw, str):
+        key = raw.strip().lower()
+        key = ANTIGRAVITY_PRICES.get(key, key)
+        if key == "gemini-3.8-flash" and period and period >= "2027-01":
+            return (1.5, 7.5, 0.15, 1.5)
+        if key in MODEL_REFERENCE:
+            return MODEL_REFERENCE[key]
         normalized = re.sub(r"claude-(\d+(?:[.-]\d+)?)-(opus|sonnet|haiku)",
                             r"claude-\2-\1", raw.lower())
         match = MODEL_PATTERN.search(normalized)
@@ -89,12 +122,12 @@ def model_price(raw):
     return None
 
 
-def reference_price(raw):
+def reference_price(raw, period=None):
     """Prefer a published model rate; keep legacy estimates for unlisted ids."""
     family = family_of(raw)
     if family == "free":
         return REFERENCE[family]
-    return model_price(raw) or REFERENCE.get(family)
+    return model_price(raw, period) or REFERENCE.get(family)
 
 
 def family_of(raw):
@@ -154,9 +187,9 @@ def family_of(raw):
     return "unknown"
 
 
-def reference_cost(name, row):
+def reference_cost(name, row, period=None):
     """List price for one model row. 0 when the family has no published quote."""
-    price = reference_price(name)
+    price = reference_price(name, period)
     if not price:
         return 0.0
     return (
@@ -167,7 +200,7 @@ def reference_cost(name, row):
     ) / 1_000_000
 
 
-def list_value(name, row):
+def list_value(name, row, period=None):
     """Reported cost when the provider quoted one, else the reference estimate.
 
     Mirrors estimatedListValue() in web/src/lib/usageValue.ts: priced rows are
@@ -176,4 +209,4 @@ def list_value(name, row):
     reported = row.get("cost", 0) or 0
     if reported > 0:
         return float(reported)
-    return reference_cost(name, row)
+    return reference_cost(name, row, period)

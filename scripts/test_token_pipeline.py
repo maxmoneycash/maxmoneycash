@@ -307,6 +307,19 @@ class TokenPipelineTests(unittest.TestCase):
             with self.assertRaises(TimeoutError):
                 update_readme.fetch_snapshot({})
 
+    def test_placeholder_recovery_conserves_tokens_and_existing_quotes(self):
+        month = {"period": "2026-12", "inputTokens": 3_000_000, "totalCost": 7,
+                 "modelBreakdowns": [
+                     {"modelName": "model_placeholder_m318", "inputTokens": 1_000_000, "cost": 7},
+                     {"modelName": "model_placeholder_m318", "inputTokens": 1_000_000, "cost": 0},
+                     {"modelName": "gemini-3.8-flash", "inputTokens": 1_000_000, "cost": 0},
+                 ]}
+        for period, expected in [("2026-12", 8.5), ("2027-01", 10)]:
+            priced = build.price_model_breakdowns({**month, "period": period})
+            self.assertEqual(sum(r["inputTokens"] for r in priced), 3_000_000)
+            self.assertEqual(sum(r["cost"] for r in priced), 7)
+            self.assertAlmostEqual(sum(r["listValue"] for r in priced), expected)
+
     def test_same_model_quote_does_not_swallow_unquoted_source_tokens(self):
         rows = [
             {"modelName": "gpt-6-sol", **usage_row((1_000_000, 0, 0, 0), 2)},
@@ -1617,6 +1630,16 @@ class TokenPipelineTests(unittest.TestCase):
             self.assertNotIn("guard accepts", result.stdout)
             self.assertEqual(box.digest("tokens.json"), before)
             self.assertFalse((box.tmp / "audit" / "tokens.json").exists() and "guard accepts" in result.stdout)
+
+    def test_failed_monthly_source_blocks_publication_even_when_no_agent_total_dropped(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            box = CollectorSandbox(tmp, stale_ledger(total=1_000))
+            fake = self.fake_counter(box, codex_fails=True)
+            before = box.digest("tokens.json")
+            result = box.run(CCUSAGE=str(fake), TOKENSTATS_AUDIT_DIR=str(box.tmp / "audit"))
+            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("incomplete monthly scan", result.stdout)
+            self.assertEqual(before, box.digest("tokens.json"))
 
     def test_collector_accepts_the_same_ledger_when_every_agent_holds(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -5,7 +5,7 @@ import math
 import pathlib
 import sys
 
-from model_pricing import family_of, model_price
+from model_pricing import ANTIGRAVITY_PRICES, family_of, model_price, reference_cost
 from token_accounting import COMPONENTS, component_total
 
 
@@ -27,16 +27,18 @@ def family_estimates(index):
             and model_price(name) is None and family_of(name) not in ("free", "unknown")}
 
 
-def unpriced_counts(index):
-    """Count identifiable unpriced rows, excluding other months with a quote."""
-    counts = {}
-    for (_, name), row in index.items():
-        if row["listValue"] or row.get("cost") or family_of(name) != "unknown" or model_price(name):
+def unpriced_rows(index):
+    """A newly available rate does not change a previously saved zero."""
+    for (period, name), row in index.items():
+        if row["listValue"] or row.get("cost") or family_of(name) == "free":
             continue
-        tokens = component_total(row)
-        if tokens > 0:
-            counts[name] = counts.get(name, 0) + tokens
-    return counts
+        rate = model_price(name, period)
+        if component_total(row) and (rate is None or any(rate)):
+            yield period, name, row
+
+
+def unpriced_models(index):
+    return {name for _, name, _ in unpriced_rows(index)}
 
 
 def changes(old, new):
@@ -50,7 +52,7 @@ def changes(old, new):
         yield (f"All-time list value fell from ${old_value:,.2f} to ${new_value:,.2f} "
                "while the total token count held steady or grew.")
     before, after = rows(old), rows(new)
-    for name in sorted(unpriced_counts(after).keys() - unpriced_counts(before).keys()):
+    for name in sorted(unpriced_models(after) - unpriced_models(before)):
         yield f"{ascii(name)} has usage but no recorded or reference price."
     for name in sorted(family_estimates(after) - family_estimates(before)):
         yield f"{ascii(name)} has no model-specific rate. Using the {family_of(name)} estimate."
@@ -85,11 +87,20 @@ def main():
         index = rows(json.loads(args.ledger.read_text()))
         if not index:
             parser.error("No monthly model rows with list values to check")
-        counts = unpriced_counts(index)
-        placeholders = sum(n for name, n in counts.items() if name.startswith("model_placeholder_"))
-        print(f"Unpriced monthly rows contain {sum(counts.values()):,} tokens across "
-              f"{len(counts)} model IDs, including {placeholders:,} tokens with placeholder IDs.")
-        return 1 if counts and args.strict else 0
+        missing = list(unpriced_rows(index))
+        total = sum(component_total(r) for _, _, r in missing)
+        names = {name for _, name, _ in missing}
+        placeholders = sum(component_total(r) for _, name, r in missing
+                           if name.lower().startswith("model_placeholder_"))
+        print(f"Unpriced monthly rows contain {total:,} tokens across "
+              f"{len(names)} model IDs, including {placeholders:,} tokens with placeholder IDs.")
+        known = [(p, n, r) for p, n, r in missing if n.lower() in ANTIGRAVITY_PRICES]
+        if known:
+            recovered = sum(component_total(r) for _, _, r in known)
+            estimate = sum(reference_cost(n, r, p) for p, n, r in known)
+            print(f"Verified Antigravity IDs cover {recovered:,} tokens with an estimated "
+                  f"list value of ${estimate:,.2f}. The ledger is unchanged.")
+        return 1 if missing and args.strict else 0
     if args.candidate is None:
         parser.error("Supply a candidate ledger or use --coverage")
     previous = json.loads(args.ledger.read_text()) if args.ledger.exists() else {}

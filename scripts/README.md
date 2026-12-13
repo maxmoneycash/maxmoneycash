@@ -52,6 +52,15 @@ Recognized free models are excluded. The count only covers rows with a
 model ID and a list value. It cannot recover missing model splits or isolate
 unpriced tokens mixed into a row that has a positive quote.
 
+For older Antigravity reports, the audit also estimates the portion that
+can now be priced. It uses only exact IDs matched to labels in generator
+and step metadata. It keeps every saved zero visible until a new ledger
+actually includes the estimate. Rebuilds preserve recorded quotes, apply
+rates only to unquoted usage and select the Gemini 3.8 Flash price by UTC
+usage month. A failed local monthly or per-agent scan now stops publication
+even when the combined count grew. The existing daily carry-forward and
+optional cloud cache paths are unchanged.
+
 ## One-time setup on the Mac
 
 ```bash

@@ -389,6 +389,12 @@ AGENT_DROPS=$(python3 "$REPO_DIR/scripts/agent_drops.py" data/tokens.json "$TMP/
 if [ -n "$AGENT_DROPS" ] && ! { [ "$OLD_CODEX_CORRECTED" = 0 ] && [ "$NEW_CODEX_CORRECTED" = 1 ] && [ "$OLD_SOURCES" = "$NEW_SOURCES" ]; }; then
   log "ERROR: agent total dropped ($AGENT_DROPS) — scan glitch, keeping previous tokens.json"; exit 1
 fi
+# Other sources can grow enough to hide a failed monthly scan. An empty
+# fallback must not establish a new baseline, even for a first-time agent.
+if grep -qE '^(monthly |agent-|codex-true |kimi-true )' "$SCAN_FAILURES"; then
+  log "ERROR: incomplete monthly scan — keeping previous tokens.json"
+  exit 1
+fi
 if [ "$NEW" -lt "$OLD" ]; then
   log "audited correction: removing $((OLD - NEW)) duplicated Codex tokens"
 fi

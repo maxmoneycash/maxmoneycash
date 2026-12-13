@@ -10,6 +10,23 @@ from model_pricing import reference_cost, reference_price, list_value
 
 
 class ModelPricingTests(unittest.TestCase):
+    def test_antigravity_prices_only_exact_ids_and_uses_the_usage_month(self):
+        sample = {"inputTokens": 1000, "outputTokens": 200, "cacheCreationTokens": 100,
+                  "cacheReadTokens": 100000}
+        for ids, expected in [
+            ([318], 0.009075), ([402, 417, 427], 0.0285),
+            ([525, 530, 531], 0.0106875), ([532, 533, 534, 535], 0.021375),
+        ]:
+            for model in ids:
+                name = f"MODEL_PLACEHOLDER_M{model}"
+                with self.subTest(name=name):
+                    self.assertAlmostEqual(list_value(name, sample, "2026-12"), expected)
+                    self.assertEqual(list_value(name, {**sample, "cost": 5}, "2026-12"), 5)
+        self.assertAlmostEqual(list_value("model_placeholder_m318", sample, "2027-01"), 0.01815)
+        self.assertEqual(list_value("model_placeholder_m5321", sample), 0)
+        self.assertEqual(list_value("model_placeholder_m536", sample), 0)
+        self.assertEqual(list_value("muse-wonder-full-1.0", sample), 0)
+
     def test_offline_coverage_counts_only_unpriced_rows_and_keeps_model_names_private(self):
         def model(name, tokens, value=0):
             return {"modelName": name, "cacheReadTokens": tokens, "listValue": value, "cost": value}
@@ -39,6 +56,14 @@ class ModelPricingTests(unittest.TestCase):
             self.assertEqual(strict.returncode, 1)
             self.assertEqual(strict.stdout, report.stdout)
             self.assertEqual(ledger.read_text(), original)
+            ledger.write_text(json.dumps({"monthly": [{"period": "2026-12", "modelBreakdowns": [
+                model("model_placeholder_m532", 1_000_000), model("muse-ember-1.1", 50),
+            ]}]}))
+            estimate = subprocess.run(command + ["--strict"], capture_output=True, text=True)
+            self.assertEqual(estimate.returncode, 1)
+            self.assertIn("cover 1,000,000 tokens", estimate.stdout)
+            self.assertIn("$0.15", estimate.stdout)
+            self.assertNotIn("m532", estimate.stdout)
             ledger.write_text(json.dumps({"monthly": [{"period": "2026-12", "modelBreakdowns": [
                 model("free-auto", 100), model("private-model", 200, 1),
             ]}]}))
