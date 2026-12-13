@@ -45,8 +45,14 @@ MODEL_REFERENCE = {
     "gemini-4-carbon": (4, 20, 0.2, 5),
     "gemini-4-hydrogen": (1.5, 7.5, 0.075, 1.875),
     "gemini-4-neon": (3, 15, 0.15, 3.75),
-    # The pinned meta/muse-ember-1.1 entry explicitly quotes zero.
-    "muse-ember-1.1": (0, 0, 0, 0),
+    # Standard list equivalents for subscription usage. The pinned scanner
+    # reports zero for Ember 1.1. No separate cache-write rate is published.
+    # https://dev.meta.ai/docs/pricing-rate-limits
+    "muse-ember-1.1": (0.07, 0.35, 0.002, 0.07),
+    # https://docs.grok.com/build/agents-window/models/cursor-composer-2-5
+    "grok-composer-2.5-fast": (3, 15, 0.5, 3),
+    # https://opencode.ai/docs/console/models
+    "big-pickle": (0, 0, 0, 0),
     "claude-opus-5-5-fast": (8, 40, 0.4, 10),
     "claude-opus-5-5": (4, 20, 0.2, 5),
     "claude-opus-5-fast": (10, 50, 1, 12.5),

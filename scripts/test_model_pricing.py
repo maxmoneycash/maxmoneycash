@@ -57,10 +57,11 @@ class ModelPricingTests(unittest.TestCase):
             self.assertEqual(strict.stdout, report.stdout)
             self.assertEqual(ledger.read_text(), original)
             ledger.write_text(json.dumps({"monthly": [{"period": "2026-12", "modelBreakdowns": [
-                model("model_placeholder_m532", 1_000_000), model("muse-ember-1.1", 50),
+                model("model_placeholder_m532", 1_000_000), model("big-pickle", 50),
             ]}]}))
             estimate = subprocess.run(command + ["--strict"], capture_output=True, text=True)
             self.assertEqual(estimate.returncode, 1)
+            self.assertIn("1,000,000 tokens across 1 model ID", estimate.stdout)
             self.assertIn("cover 1,000,000 tokens", estimate.stdout)
             self.assertIn("$0.15", estimate.stdout)
             self.assertNotIn("m532", estimate.stdout)
@@ -68,6 +69,15 @@ class ModelPricingTests(unittest.TestCase):
                 model("free-auto", 100), model("private-model", 200, 1),
             ]}]}))
             self.assertEqual(subprocess.run(command + ["--strict"], capture_output=True).returncode, 0)
+
+    def test_exact_list_rates_do_not_leak_to_subscription_or_fast_variants(self):
+        sample = {"inputTokens": 1_000_000, "outputTokens": 1_000_000, "cacheReadTokens": 1_000_000}
+        self.assertAlmostEqual(list_value("muse-ember-1.1", sample), 0.422)
+        self.assertAlmostEqual(list_value("grok-composer-2.5-fast", sample), 18.5)
+        self.assertEqual(list_value("grok-composer-2.5", sample), 0)
+        self.assertEqual(list_value("big-pickle", sample), 0)
+        self.assertEqual(list_value("muse-wonder-full-1.0", sample), 0)
+        self.assertEqual(list_value("muse-ember-1.1", {**sample, "cost": 2}), 2)
 
     def test_total_drop_is_visible_even_without_matching_model_names(self):
         old = {"totals": {"totalTokens": 100, "listValueUsd": 5}}

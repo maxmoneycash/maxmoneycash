@@ -61,6 +61,13 @@ usage month. A failed local monthly or per-agent scan now stops publication
 even when the combined count grew. The existing daily carry-forward and
 optional cloud cache paths are unchanged.
 
+For newly priced subscription rows the audit reports the standard API
+equivalent separately. It uses [Meta's Ember 1.1 rates](https://dev.meta.ai/docs/pricing-rate-limits)
+and [Grok's Composer 2.5 Fast rates](https://docs.grok.com/build/agents-window/models/cursor-composer-2-5).
+[OpenCode lists Big Pickle as free](https://opencode.ai/docs/console/models).
+[Meta lists Wonder Full](https://dev.meta.ai/products/meta-model-api) without
+a per-token rate, so it stays unpriced.
+
 ## One-time setup on the Mac
 
 ```bash

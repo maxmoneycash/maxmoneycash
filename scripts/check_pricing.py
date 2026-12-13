@@ -53,7 +53,7 @@ def changes(old, new):
                "while the total token count held steady or grew.")
     before, after = rows(old), rows(new)
     for name in sorted(unpriced_models(after) - unpriced_models(before)):
-        yield f"{ascii(name)} has usage but no recorded or reference price."
+        yield f"{ascii(name)} has usage but no recorded or reference price in the ledger."
     for name in sorted(family_estimates(after) - family_estimates(before)):
         yield f"{ascii(name)} has no model-specific rate. Using the {family_of(name)} estimate."
     for key in sorted(before.keys() & after.keys()):
@@ -92,14 +92,23 @@ def main():
         names = {name for _, name, _ in missing}
         placeholders = sum(component_total(r) for _, name, r in missing
                            if name.lower().startswith("model_placeholder_"))
+        units = "model ID" if len(names) == 1 else "model IDs"
         print(f"Unpriced monthly rows contain {total:,} tokens across "
-              f"{len(names)} model IDs, including {placeholders:,} tokens with placeholder IDs.")
+              f"{len(names)} {units}, including {placeholders:,} tokens with placeholder IDs.")
         known = [(p, n, r) for p, n, r in missing if n.lower() in ANTIGRAVITY_PRICES]
         if known:
             recovered = sum(component_total(r) for _, _, r in known)
             estimate = sum(reference_cost(n, r, p) for p, n, r in known)
             print(f"Verified Antigravity IDs cover {recovered:,} tokens with an estimated "
                   f"list value of ${estimate:,.2f}. The ledger is unchanged.")
+        other = [(p, n, r) for p, n, r in missing
+                 if n.lower() not in ANTIGRAVITY_PRICES and model_price(n, p)]
+        if other:
+            value = sum(reference_cost(n, r, p) for p, n, r in other)
+            print(f"Other exact rates cover {sum(component_total(r) for _, _, r in other):,} "
+                  f"tokens with an estimated list value of ${value:,.2f}.")
+        unresolved = sum(component_total(r) for p, n, r in missing if model_price(n, p) is None)
+        print(f"{unresolved:,} tokens remain without a verified model rate.")
         return 1 if missing and args.strict else 0
     if args.candidate is None:
         parser.error("Supply a candidate ledger or use --coverage")
