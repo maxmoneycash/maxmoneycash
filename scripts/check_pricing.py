@@ -1,7 +1,7 @@
 """Compare two monthly ledgers or check one ledger for unpriced usage."""
 import argparse
 import json
-import math
+from decimal import Decimal
 import pathlib
 import sys
 
@@ -41,13 +41,18 @@ def unpriced_models(index):
     return {name for _, name, _ in unpriced_rows(index)}
 
 
+def price_changed(a, b):
+    # Apply the half-cent threshold to the decimal values printed in the ledger.
+    return abs(Decimal(str(a)) - Decimal(str(b))) > Decimal("0.005")
+
+
 def changes(old, new):
     # A renamed model or a different allocation of cache reads can hide
     # a drop from the per-model comparisons below.
     previous_totals, current_totals = old.get("totals") or {}, new.get("totals") or {}
     old_value = previous_totals.get("listValueUsd")
     new_value = current_totals.get("listValueUsd")
-    if (old_value is not None and new_value is not None and old_value - new_value > 0.005
+    if (old_value is not None and new_value is not None and old_value > new_value and price_changed(old_value, new_value)
             and current_totals.get("totalTokens", 0) >= previous_totals.get("totalTokens", 0)):
         yield (f"All-time list value fell from ${old_value:,.2f} to ${new_value:,.2f} "
                "while the total token count held steady or grew.")
@@ -59,7 +64,7 @@ def changes(old, new):
     for key in sorted(before.keys() & after.keys()):
         previous, current = before[key], after[key]
         a, b = previous["listValue"], current["listValue"]
-        if math.isclose(a, b, rel_tol=1e-12, abs_tol=0.005):
+        if not price_changed(a, b):
             continue
         counts = tuple(previous.get(c) or 0 for c in COMPONENTS)
         updated = tuple(current.get(c) or 0 for c in COMPONENTS)

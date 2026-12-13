@@ -102,16 +102,39 @@ def replace_agent_month(month, reported, corrected, reported_model_predicate=Non
     for c in COMPONENTS + ["totalTokens"]:
         month[c] = max(0, month.get(c, 0) - reported.get(c, 0)) + corrected.get(c, 0)
 
-    grouped = {
-        row["modelName"]: row
-        for row in aggregate_breakdowns(month.get("modelBreakdowns", []))
-    }
     reported_models = aggregate_model_map(reported.get("models"))
     corrected_models = aggregate_model_map(corrected.get("models"))
-    if reported_model_predicate:
-        for key, row in grouped.items():
-            if key not in reported_models and reported_model_predicate(key):
-                reported_models[key] = row
+    # A model may have a priced local row and an unpriced cloud row. Keep
+    # them apart until pricing, including across consecutive agent corrections.
+    sources = {}
+    for raw in month.get("modelBreakdowns", []):
+        key = canonical_model(raw.get("modelName") or raw.get("model"))
+        if key:
+            sources.setdefault(key, []).append(raw)
+
+    untouched = []
+    grouped = {}
+    for key, rows in sources.items():
+        if key not in reported_models and reported_model_predicate and reported_model_predicate(key):
+            reported_models.update((r["modelName"], r) for r in aggregate_breakdowns(rows))
+        prior = reported_models.get(key)
+        after = corrected_models.get(key)
+        if not prior:
+            untouched.extend(rows)
+            continue
+        if after and all(prior[c] == after[c] for c in COMPONENTS):
+            # Identical counters need no subtraction or repricing.
+            untouched.extend(rows)
+            del reported_models[key], corrected_models[key]
+            continue
+        # If one source matches the agent slice exactly, only replace it.
+        for i, row in enumerate(rows):
+            if all((row.get(c) or 0) == prior[c] for c in COMPONENTS + ["cost"]):
+                untouched.extend(rows[:i] + rows[i + 1:])
+                rows = [row]
+                break
+        for row in aggregate_breakdowns(rows):
+            grouped[key] = row
     for key, raw in reported_models.items():
         if key not in grouped:
             continue
@@ -138,8 +161,8 @@ def replace_agent_month(month, reported, corrected, reported_model_predicate=Non
         if reported_row and reported_total > 0:
             row["cost"] += (reported_row.get("cost", 0) or 0) * model_total(raw) / reported_total
 
-    month["modelBreakdowns"] = aggregate_breakdowns(grouped.values())
-    month["modelsUsed"] = [row["modelName"] for row in month["modelBreakdowns"]]
+    month["modelBreakdowns"] = untouched + aggregate_breakdowns(grouped.values())
+    month["modelsUsed"] = [r["modelName"] for r in aggregate_breakdowns(month["modelBreakdowns"])]
 
 
 def cap_model_breakdowns(month):

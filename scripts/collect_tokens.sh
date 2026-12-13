@@ -181,6 +181,10 @@ run_scan() {
   shift 3
   $SCAN_TIMEOUT "$@" > "$out" 2>>"$SCAN_LOG" || rc=$?
   took=$((SECONDS - started))
+  if [ "$rc" -eq 0 ] && [ ! -s "$out" ]; then
+    log "WARNING: $name produced no report"
+    rc=1
+  fi
   if [ "$rc" -eq 0 ]; then
     echo "$name ok ${took}s" >> "$SCAN_TIMES"
     return 0
@@ -243,10 +247,10 @@ log "collecting local true counters…"
 # legacy parsers stay for the ccusage fallback path.
 EMPTY_TRUE='{"totals":{},"monthly":[]}'
 if [ "$COUNTER_IS_TURBOTOKENS" = "1" ]; then
-  run_scan codex-true "$LOCAL/codex-true.json" "$EMPTY_TRUE" \
-    $CCUSAGE codex monthly --json --offline --breakdown &
-  run_scan kimi-true "$LOCAL/kimi-true.json" "$EMPTY_TRUE" \
-    $CCUSAGE kimi monthly --json --offline --breakdown &
+  # Native agent scans already have the corrected counters. A second
+  # read can observe a different set of turns while the agent is active.
+  cp "$LOCAL/agent-codex.json" "$LOCAL/codex-true.json"
+  cp "$LOCAL/agent-kimi.json" "$LOCAL/kimi-true.json"
 else
   run_scan codex-true "$LOCAL/codex-true.json" "$EMPTY_TRUE" \
     python3 "$REPO_DIR/scripts/codex_true_usage.py" &
@@ -302,6 +306,14 @@ if [ -s "$SCAN_FAILURES" ] && [ "$STRICT_SCANS" = "1" ]; then
   log "ERROR: strict scans: $(tr '\n' ' ' < "$SCAN_FAILURES")— not building"
   [ -n "$AUDIT_DIR" ] && cp "$SCAN_FAILURES" "$AUDIT_DIR/scan-failures.txt"
   exit 3
+fi
+
+# Compare only local native reports, before optional cloud usage can mask a gap.
+if [ "$COUNTER_IS_TURBOTOKENS" = "1" ] && ! grep -q '^agent-' "$SCAN_FAILURES"; then
+  if ! python3 "$REPO_DIR/scripts/validate_monthly_scope.py" "$LOCAL/monthly.json" $COUNTED_AGENTS; then
+    log "ERROR: incomplete monthly scan; keeping previous tokens.json"
+    exit 3
+  fi
 fi
 
 # --- collect from the cloud agent-host. Best-effort: if the box is offline or

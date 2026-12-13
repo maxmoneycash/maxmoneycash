@@ -57,9 +57,15 @@ can now be priced. It uses only exact IDs matched to labels in generator
 and step metadata. It keeps every saved zero visible until a new ledger
 actually includes the estimate. Rebuilds preserve recorded quotes, apply
 rates only to unquoted usage and select the Gemini 3.8 Flash price by UTC
-usage month. A failed local monthly or per-agent scan now stops publication
-even when the combined count grew. The existing daily carry-forward and
-optional cloud cache paths are unchanged.
+usage month. Agent corrections keep separate quotes intact when a source
+can be isolated. If an older scanner already combined sources, the collector
+can only use the aggregate.
+
+A failed local monthly or per-agent scan stops publication even when the
+combined count grew. The collector also rejects blank reports and checks
+that each active native agent returned usage before adding cloud sources.
+It reuses each native Codex and Kimi report for its corrected totals.
+The existing daily carry-forward and optional cloud cache paths are unchanged.
 
 For newly priced subscription rows the audit reports the standard API
 equivalent separately. It uses [Meta's Ember 1.1 rates](https://dev.meta.ai/docs/pricing-rate-limits)

@@ -133,6 +133,16 @@ class ModelPricingTests(unittest.TestCase):
                 self.assertAlmostEqual(list_value(name, sample), expected)
                 self.assertEqual(list_value(name, {**sample, "cost": 3.21}), 3.21)
 
+    def test_half_cent_boundary_is_stable_across_prices(self):
+        def ledger(value):
+            return {"totals": {"listValueUsd": value, "totalTokens": 1},
+                    "monthly": [{"period": "2026-12", "modelBreakdowns": [
+                        {"modelName": "gpt-6.3-astra", "inputTokens": 1, "listValue": value, "cost": value},
+                    ]}]}
+        for a, b in ((1, 0.995), (10, 10.005), (128, 127.995)):
+            self.assertEqual(list(changes(ledger(a), ledger(b))), [])
+        self.assertEqual(len(list(changes(ledger(1), ledger(0.99499)))), 2)
+
     def test_published_generations(self):
         for name, rates in [
             ("claude-opus-5-5", (4, 20, 0.2, 5)),
