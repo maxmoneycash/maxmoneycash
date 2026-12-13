@@ -57,8 +57,8 @@ can now be priced. It uses only exact IDs matched to labels in generator
 and step metadata. It keeps every saved zero visible until a new ledger
 actually includes the estimate. Rebuilds preserve recorded quotes, apply
 rates only to unquoted usage and select the Gemini 3.8 Flash price by UTC
-usage month. Agent corrections keep separate quotes intact when a source
-can be isolated. If an older scanner already combined sources, the collector
+usage month. The collector corrects each machine before merging its model
+rows. Identical agent counters leave the original unified snapshot intact. If an older scanner already combined sources, the collector
 can only use the aggregate.
 
 A failed local monthly or per-agent scan stops publication even when the

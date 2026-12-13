@@ -365,6 +365,47 @@ class TokenPipelineTests(unittest.TestCase):
                 self.assertEqual(row["cost"], 1000)
                 self.assertAlmostEqual(row["listValue"], 1000 + 8 * corrected / 1_000_000)
 
+    def test_identity_correction_keeps_original_unified_month_when_native_agent_advanced(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = pathlib.Path(tmp)
+            name = "gpt-6.3-astra"
+            write_scan(directory, {"codex": {"2026-12": {name: (1_000_000, 0, 0, 0)}}}, {})
+            later = usage_row((1_500_000, 0, 0, 0))
+            doc = {"totals": later, "monthly": [{"month": "2026-12", **later, "models": {name: later}}]}
+            for path in ("agent-codex.json", "codex-true.json"):
+                (directory / path).write_text(json.dumps(doc))
+            ledger = build_ledger(directory)
+            row, = ledger["monthly"][0]["modelBreakdowns"]
+            self.assertEqual(ledger["totals"]["totalTokens"], 1_000_000)
+            self.assertEqual(row["inputTokens"], 1_000_000)
+            self.assertAlmostEqual(row["listValue"], 8)
+
+    def test_cloud_correction_does_not_scale_local_quote_for_same_agent(self):
+        for agent, name, expected in (("codex", "gpt-6.3-astra", 12), ("kimi", "kimi-k2", 8.30)):
+            with self.subTest(agent=agent), tempfile.TemporaryDirectory() as tmp:
+                local, cloud, merged = [pathlib.Path(tmp) / d for d in ("local", "cloud", "merged")]
+                for directory, price, actual in ((local, 8, 1_000_000), (cloud, 0, 500_000)):
+                    write_scan(directory, {agent: {"2026-12": {name: (1_000_000, 0, 0, 0)}}}, {})
+                    path = directory / "monthly.json"
+                    monthly = json.loads(path.read_text())
+                    monthly["monthly"][0]["modelBreakdowns"][0]["cost"] = price
+                    monthly["monthly"][0]["totalCost"] = price
+                    path.write_text(json.dumps(monthly))
+                    for filename, count in ((f"agent-{agent}.json", 1_000_000),
+                                            (f"{agent}-true.json", actual)):
+                        row = usage_row((count, 0, 0, 0), price)
+                        (directory / filename).write_text(json.dumps({
+                            "totals": row, "monthly": [{"month": "2026-12", **row, "models": {name: row}}],
+                        }))
+                subprocess.run([sys.executable, str(ROOT / "merge_token_sources.py"), str(merged),
+                                f"local:{local}", f"cloud:{cloud}"], check=True, capture_output=True)
+                ledger = build_ledger(merged)
+                row, = ledger["monthly"][0]["modelBreakdowns"]
+                self.assertEqual(ledger["totals"]["totalTokens"], 1_500_000)
+                self.assertEqual(row["inputTokens"], 1_500_000)
+                self.assertEqual(row["cost"], 8)
+                self.assertAlmostEqual(row["listValue"], expected)
+
     def test_same_model_quote_does_not_swallow_unquoted_source_tokens(self):
         rows = [
             {"modelName": "gpt-6-sol", **usage_row((1_000_000, 0, 0, 0), 2)},

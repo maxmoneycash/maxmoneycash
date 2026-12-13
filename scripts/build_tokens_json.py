@@ -99,11 +99,16 @@ def aggregate_model_map(models):
 
 def replace_agent_month(month, reported, corrected, reported_model_predicate=None):
     """Replace one ccusage agent slice with its independently verified truth."""
+    reported_models = aggregate_model_map(reported.get("models"))
+    corrected_models = aggregate_model_map(corrected.get("models"))
+    # With native counters the two reports describe the same later scan.
+    # Do not graft newer counters or model names onto the unified snapshot.
+    if (all(reported.get(c, 0) == corrected.get(c, 0) for c in COMPONENTS + ["totalTokens"])
+            and reported_models == corrected_models):
+        return
     for c in COMPONENTS + ["totalTokens"]:
         month[c] = max(0, month.get(c, 0) - reported.get(c, 0)) + corrected.get(c, 0)
 
-    reported_models = aggregate_model_map(reported.get("models"))
-    corrected_models = aggregate_model_map(corrected.get("models"))
     # A model may have a priced local row and an unpriced cloud row. Keep
     # them apart until pricing, including across consecutive agent corrections.
     sources = {}
@@ -245,50 +250,16 @@ def conserve_agent_rows(agent):
             floor_total_tokens(model)
 
 
-def main():
-    d = pathlib.Path(sys.argv[1])
-    unified = load(d, "monthly.json")
-    daily = load(d, "daily.json")
-    for day in daily["daily"]:
-        floor_total_tokens(day)
-    agents_raw = {
-        a: load(d, f"agent-{a}.json")
-        for a in ("claude", "codex", "droid", "kimi", "opencode")
-    }
-    # Muse is scanned only when the counter supports it (turbotokens 1.1.6+).
-    try:
-        agents_raw["muse"] = load(d, "agent-muse.json")
-    except FileNotFoundError:
-        pass
-    codex_true = load(d, "codex-true.json")
-    try:
-        cursor = load(d, "cursor.json")
-    except FileNotFoundError:
-        cursor = {"totals": {}, "monthly": []}
-    try:
-        grok = load(d, "grok-true.json")
-    except FileNotFoundError:
-        grok = {"totals": {}, "monthly": []}
-    try:
-        hermes = load(d, "hermes-true.json")
-    except FileNotFoundError:
-        hermes = {"totals": {}, "monthly": []}
-    try:
-        kimi_true = load(d, "kimi-true.json")
-    except FileNotFoundError:
-        kimi_true = {"totals": {}, "monthly": []}
-    try:
-        sources = load(d, "sources.json")
-    except FileNotFoundError:
-        sources = []
+def rep_total(rep):
+    return rep.get("totalTokens") or sum(rep.get(c, 0) for c in COMPONENTS)
 
+
+def corrected_months(unified, agents_raw, codex_true, kimi_true):
+    """Apply corrections within one machine's scan before combining models."""
     codex_rep = {m["month"]: m for m in agents_raw["codex"].get("monthly") or []}
     codex_tru = {m["month"]: m for m in codex_true.get("monthly") or []}
     kimi_rep = {m["month"]: m for m in agents_raw["kimi"].get("monthly") or []}
     kimi_tru = {m["month"]: m for m in kimi_true["monthly"]}
-
-    def rep_total(rep):
-        return rep.get("totalTokens") or sum(rep.get(c, 0) for c in COMPONENTS)
 
     if rep_total(agents_raw["codex"].get("totals") or {}) > 0 and rep_total(codex_true.get("totals") or {}) <= 0:
         raise RuntimeError("codex true counter is empty while ccusage reported data")
@@ -327,6 +298,51 @@ def main():
         m["totalCost"] = total_cost
         floor_total_tokens(m)
         monthly.append(m)
+
+    return monthly
+
+
+def main():
+    d = pathlib.Path(sys.argv[1])
+    unified = load(d, "monthly.json")
+    daily = load(d, "daily.json")
+    for day in daily["daily"]:
+        floor_total_tokens(day)
+    agents_raw = {
+        a: load(d, f"agent-{a}.json")
+        for a in ("claude", "codex", "droid", "kimi", "opencode")
+    }
+    # Muse is scanned only when the counter supports it (turbotokens 1.1.6+).
+    try:
+        agents_raw["muse"] = load(d, "agent-muse.json")
+    except FileNotFoundError:
+        pass
+    codex_true = load(d, "codex-true.json")
+    try:
+        cursor = load(d, "cursor.json")
+    except FileNotFoundError:
+        cursor = {"totals": {}, "monthly": []}
+    try:
+        grok = load(d, "grok-true.json")
+    except FileNotFoundError:
+        grok = {"totals": {}, "monthly": []}
+    try:
+        hermes = load(d, "hermes-true.json")
+    except FileNotFoundError:
+        hermes = {"totals": {}, "monthly": []}
+    try:
+        kimi_true = load(d, "kimi-true.json")
+    except FileNotFoundError:
+        kimi_true = {"totals": {}, "monthly": []}
+    try:
+        sources = load(d, "sources.json")
+    except FileNotFoundError:
+        sources = []
+
+    if unified.get("correctedBySource"):
+        monthly = unified["monthly"]
+    else:
+        monthly = corrected_months(unified, agents_raw, codex_true, kimi_true)
 
     # Merge a token-accounted side source (cursor dashboard, grok logs) into the
     # unified monthly series — each contributes its own components + model rows.
