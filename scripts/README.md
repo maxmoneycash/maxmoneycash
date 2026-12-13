@@ -40,6 +40,18 @@ review without publishing. To compare two files offline, run
 python3 scripts/check_pricing.py --strict data/tokens.json /path/to/candidate.json
 ```
 
+To include gaps that already existed in earlier scans, check one ledger offline.
+
+```bash
+python3 scripts/check_pricing.py --coverage data/tokens.json
+```
+
+This prints aggregate counts without model names. Add `--strict` to exit 1
+if any monthly model row has usage but no recorded cost or known rate.
+Recognized free models are excluded. The count only covers rows with a
+model ID and a list value. It cannot recover missing model splits or isolate
+unpriced tokens mixed into a row that has a positive quote.
+
 ## One-time setup on the Mac
 
 ```bash

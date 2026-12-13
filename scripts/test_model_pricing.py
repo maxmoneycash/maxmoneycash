@@ -1,3 +1,8 @@
+import json
+import pathlib
+import subprocess
+import sys
+import tempfile
 import unittest
 
 from check_pricing import changes
@@ -5,6 +10,40 @@ from model_pricing import reference_cost, reference_price, list_value
 
 
 class ModelPricingTests(unittest.TestCase):
+    def test_offline_coverage_counts_only_unpriced_rows_and_keeps_model_names_private(self):
+        def model(name, tokens, value=0):
+            return {"modelName": name, "cacheReadTokens": tokens, "listValue": value, "cost": value}
+
+        months = [
+            {"period": "2026-10", "modelBreakdowns": [
+                model("private-model", 500), model("model_placeholder_m1", 1000),
+                model("free-auto", 100), model("idle", 0),
+            ]},
+            {"period": "2026-11", "modelBreakdowns": [
+                model("private-model", 5), model("model_placeholder_m1", 600, 1),
+            ]},
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger = pathlib.Path(tmp) / "ledger.json"
+            original = json.dumps({"monthly": months})
+            ledger.write_text(original)
+            command = [sys.executable, str(pathlib.Path(__file__).with_name("check_pricing.py")),
+                       "--coverage", str(ledger)]
+            report = subprocess.run(command, capture_output=True, text=True)
+            self.assertEqual(report.returncode, 0, report.stderr)
+            self.assertIn("1,505 tokens", report.stdout)
+            self.assertIn("2 model IDs", report.stdout)
+            self.assertIn("1,000 tokens", report.stdout)
+            self.assertNotIn("private-model", report.stdout + report.stderr)
+            strict = subprocess.run(command + ["--strict"], capture_output=True, text=True)
+            self.assertEqual(strict.returncode, 1)
+            self.assertEqual(strict.stdout, report.stdout)
+            self.assertEqual(ledger.read_text(), original)
+            ledger.write_text(json.dumps({"monthly": [{"period": "2026-12", "modelBreakdowns": [
+                model("free-auto", 100), model("private-model", 200, 1),
+            ]}]}))
+            self.assertEqual(subprocess.run(command + ["--strict"], capture_output=True).returncode, 0)
+
     def test_total_drop_is_visible_even_without_matching_model_names(self):
         old = {"totals": {"totalTokens": 100, "listValueUsd": 5}}
         new = {"totals": {"totalTokens": 110, "listValueUsd": 4}}

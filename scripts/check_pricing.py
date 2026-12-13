@@ -1,4 +1,4 @@
-"""Compare two monthly ledgers before replacing an existing estimate."""
+"""Compare two monthly ledgers or check one ledger for unpriced usage."""
 import argparse
 import json
 import math
@@ -27,10 +27,16 @@ def family_estimates(index):
             and model_price(name) is None and family_of(name) not in ("free", "unknown")}
 
 
-def unpriced(index):
-    return {name for (_, name), row in index.items()
-            if row["listValue"] == 0 and component_total(row) > 0
-            and family_of(name) == "unknown" and model_price(name) is None}
+def unpriced_counts(index):
+    """Count identifiable unpriced rows, excluding other months with a quote."""
+    counts = {}
+    for (_, name), row in index.items():
+        if row["listValue"] or row.get("cost") or family_of(name) != "unknown" or model_price(name):
+            continue
+        tokens = component_total(row)
+        if tokens > 0:
+            counts[name] = counts.get(name, 0) + tokens
+    return counts
 
 
 def changes(old, new):
@@ -44,7 +50,7 @@ def changes(old, new):
         yield (f"All-time list value fell from ${old_value:,.2f} to ${new_value:,.2f} "
                "while the total token count held steady or grew.")
     before, after = rows(old), rows(new)
-    for name in sorted(unpriced(after) - unpriced(before)):
+    for name in sorted(unpriced_counts(after).keys() - unpriced_counts(before).keys()):
         yield f"{ascii(name)} has usage but no recorded or reference price."
     for name in sorted(family_estimates(after) - family_estimates(before)):
         yield f"{ascii(name)} has no model-specific rate. Using the {family_of(name)} estimate."
@@ -68,11 +74,25 @@ def changes(old, new):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("previous", type=pathlib.Path)
-    parser.add_argument("candidate", type=pathlib.Path)
-    parser.add_argument("--strict", action="store_true", help="Reject an unexpected pricing change")
+    parser.add_argument("ledger", type=pathlib.Path)
+    parser.add_argument("candidate", nargs="?", type=pathlib.Path)
+    parser.add_argument("--coverage", action="store_true", help="Summarize unpriced usage in one ledger")
+    parser.add_argument("--strict", action="store_true", help="Exit 1 on findings")
     args = parser.parse_args()
-    previous = json.loads(args.previous.read_text()) if args.previous.exists() else {}
+    if args.coverage:
+        if args.candidate is not None:
+            parser.error("--coverage takes one ledger")
+        index = rows(json.loads(args.ledger.read_text()))
+        if not index:
+            parser.error("No monthly model rows with list values to check")
+        counts = unpriced_counts(index)
+        placeholders = sum(n for name, n in counts.items() if name.startswith("model_placeholder_"))
+        print(f"Unpriced monthly rows contain {sum(counts.values()):,} tokens across "
+              f"{len(counts)} model IDs, including {placeholders:,} tokens with placeholder IDs.")
+        return 1 if counts and args.strict else 0
+    if args.candidate is None:
+        parser.error("Supply a candidate ledger or use --coverage")
+    previous = json.loads(args.ledger.read_text()) if args.ledger.exists() else {}
     candidate = json.loads(args.candidate.read_text())
     findings = list(changes(previous, candidate))
     for finding in findings:
