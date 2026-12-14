@@ -1652,6 +1652,51 @@ class TokenPipelineTests(unittest.TestCase):
 
     # --- per-agent drop guard ---------------------------------------------------
 
+    def test_cloud_guard_uses_corrected_rows_instead_of_the_raw_header(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            local, cloud, merged = (pathlib.Path(tmp) / d for d in ("local", "cloud", "merged"))
+            def candidate(local_count, verified, empty=False):
+                for path, count in ((local, local_count), (cloud, 100)):
+                    write_scan(path, {"codex": {"2026-09": {"gpt-6.3-astra": (count, 0, 0, 0)}}}, {})
+                header = cloud / "monthly.json"
+                raw = json.loads(header.read_text())
+                raw["totals"] = usage_row((100, 0, 0, 0))
+                if empty:
+                    raw["monthly"] = []
+                header.write_text(json.dumps(raw))
+                row = usage_row((verified, 0, 0, 0))
+                (cloud / "codex-true.json").write_text(json.dumps({
+                    "totals": row, "monthly": [{"month": "2026-09", **row, "models": {"gpt-6.3-astra": row}}],
+                }))
+                subprocess.run([sys.executable, str(ROOT / "merge_token_sources.py"), str(merged),
+                                f"local:{local}", f"cloud:{cloud}"], check=True, capture_output=True)
+                return build_ledger(merged)
+
+            old = candidate(500, 100)
+            for empty, remaining in ((False, 1), (True, 0)):
+                new = candidate(700, 1, empty)
+                self.assertEqual(new["totals"]["totalTokens"], 700 + remaining)
+                self.assertIn(f"direct cloud 100->{remaining}", agent_drops.source_drops(old, new))
+            (cloud / "hermes-true.json").write_text(json.dumps({
+                "excludedMonthly": {"2026-09": {"inputTokens": 40, "totalTokens": 40}},
+            }))
+            with self.assertRaises(subprocess.CalledProcessError) as error:
+                candidate(700, 1)
+            self.assertIn(b"no longer covers", error.exception.stderr)
+
+    def test_frozen_usage_requires_the_months_behind_its_header(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            write_scan(root, {"claude": {"2026-09": {"claude-opus-5": (100, 0, 0, 0)}}}, {})
+            frozen = root / "frozen.json"
+            for label in ("cloud-baseline", "local-purge-baseline"):
+                frozen.write_text(json.dumps({"label": label, "totals": {"totalTokens": 40}, "monthly": []}))
+                result = subprocess.run([sys.executable, str(ROOT / "build_tokens_json.py"), str(root),
+                                         str(frozen)], capture_output=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(b"Frozen baseline monthly usage", result.stderr)
+                self.assertFalse(result.stdout)
+
     def test_cloud_source_loss_is_independent_of_local_growth_and_frozen_history(self):
         def source(label, count, **extra):
             return {"label": label, "totals": {"totalTokens": count}, **extra}
@@ -1674,6 +1719,9 @@ class TokenPipelineTests(unittest.TestCase):
         for direct, mirror, expected in [(200, 161, "direct cloud 40->39"), (200, 59, "Hermes 60->59")]:
             new = {"sources": [source("cloud", direct, mirroredHermesTokens=mirror)]}
             self.assertEqual(agent_drops.source_drops(old, new), [expected])
+        ambiguous = {"sources": [source("cloud", 100, mirroredHermesTokens=0),
+                                  source("cloud-hermes", 60)]}
+        self.assertIn("ambiguous", agent_drops.source_drops(old, ambiguous)[0])
         unverified = {"sources": [source("cloud", 200)]}
         self.assertEqual(agent_drops.source_drops(old, unverified), ["missing cloud overlap count"])
         with self.assertRaises(ValueError):
@@ -1701,9 +1749,9 @@ class TokenPipelineTests(unittest.TestCase):
             def scan(*args):
                 return subprocess.check_output(
                     [sys.executable, str(ROOT / "hermes_true_usage.py"), *args],
-                    env={**os.environ, "TOKENSTATS_CACHE_DIR": tmp}, text=True)
+                    env={**os.environ, "TOKENSTATS_CACHE_DIR": tmp}, text=True, stderr=subprocess.PIPE)
             mirrored = scan(str(dump), "--exclude-covered-dump-profile", "main", str(report))
-            self.assertEqual(json.loads(mirrored)["excludedTokens"], 40)
+            self.assertEqual(json.loads(mirrored)["excludedMonthly"]["2026-09"]["totalTokens"], 40)
             (direct / "hermes-true.json").write_text(mirrored)
             merged = root / "merged"
             subprocess.run([sys.executable, str(ROOT / "merge_token_sources.py"), str(merged),
@@ -1716,7 +1764,10 @@ class TokenPipelineTests(unittest.TestCase):
             for before, after in ((offline, online), (online, offline)):
                 self.assertEqual(after["totals"]["totalTokens"], 44)
                 self.assertEqual(agent_drops.source_drops(before, after), [])
-            self.assertEqual(agent_drops.drops(offline, online), [])
+                self.assertEqual(agent_drops.drops(before, after), [])
+            dump.write_text("[]")
+            with self.assertRaises(subprocess.CalledProcessError):
+                scan(str(dump), "--exclude-covered-dump-profile", "main", str(report))
             self.assertEqual(agent_drops.agent_totals(online)["hermes"], 44)
             self.assertEqual(online["agents"]["hermes"]["totals"]["totalTokens"], 4)
 

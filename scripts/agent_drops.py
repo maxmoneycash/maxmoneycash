@@ -43,16 +43,22 @@ def cloud_counts(ledger):
     if not direct or "mirroredHermesTokens" in cloud:
         counts["direct cloud"] = direct - mirrored
         counts["Hermes"] = cached + mirrored
-    return counts, mirrored
+    return counts, mirrored, cloud.get("mirroredAgent")
 
 
 def source_drops(old, new):
-    before, _ = cloud_counts(old)
-    after, _ = cloud_counts(new)
+    before, old_mirror, _ = cloud_counts(old)
+    after, new_mirror, _ = cloud_counts(new)
     if "direct cloud" in before and "direct cloud" not in after:
         return ["missing cloud overlap count"]
-    return [f"{name} {total}->{after[name]}" for name, total in before.items()
+    lost = [f"{name} {total}->{after[name]}" for name, total in before.items()
             if after[name] < total]
+    if lost:
+        return lost
+    if (new_mirror < old_mirror and
+            after.get("direct cloud", 0) > before.get("direct cloud", 0)):
+        return ["ambiguous transfer of mirrored Hermes usage to direct cloud"]
+    return []
 
 
 def agent_totals(ledger):
@@ -61,9 +67,13 @@ def agent_totals(ledger):
               for name, agent in agents.items()}
     # Only compare the complete Hermes count. A proven mirror is already
     # included in cloud usage and must never be added to the headline.
-    _, mirrored = cloud_counts(ledger or {})
+    _, mirrored, host = cloud_counts(ledger or {})
     if mirrored:
         totals["hermes"] = totals.get("hermes", 0) + mirrored
+        if host:
+            if host == "hermes" or totals.get(host, 0) < mirrored:
+                raise ValueError("Inconsistent mirrored agent total")
+            totals[host] -= mirrored
     return totals
 
 

@@ -118,8 +118,8 @@ def aggregate_sessions(sessions, excluded_profiles=None, excluded_keys=None):
     return totals, out_monthly
 
 
-def session_keys_are_covered_by_ccusage(sessions, keys, ccusage):
-    """Prove that ccusage covers selected durable Hermes sessions by month.
+def selected_usage(sessions, keys):
+    """Collect the monthly evidence needed to check a direct scan.
 
     The cache folds reasoning into outputTokens while ccusage exposes reasoning
     only through totalTokens. Durable dump-backed entries also retain their raw
@@ -140,13 +140,17 @@ def session_keys_are_covered_by_ccusage(sessions, keys, ccusage):
             "totalTokens": 0,
         })
         if "rawOutputTokens" not in entry:
-            return False
+            return {}
         for component in ("inputTokens", "cacheCreationTokens", "cacheReadTokens"):
             value = entry.get(component, 0)
             bucket[component] += value
         bucket["outputTokens"] += entry["rawOutputTokens"]
         bucket["totalTokens"] += sum(entry.get(component, 0) for component in COMPONENTS)
 
+    return selected_monthly
+
+
+def covers_usage(ccusage, selected_monthly):
     if not selected_monthly:
         return False
     ccusage_monthly = {row.get("period"): row for row in ccusage.get("monthly") or []}
@@ -158,6 +162,10 @@ def session_keys_are_covered_by_ccusage(sessions, keys, ccusage):
             if (observed.get(component) or 0) < value:
                 return False
     return True
+
+
+def session_keys_are_covered_by_ccusage(sessions, keys, ccusage):
+    return covers_usage(ccusage, selected_usage(sessions, keys))
 
 
 def entry_from_row(row):
@@ -286,6 +294,10 @@ def main():
             key for key in dump_keys if key.split(":", 1)[0] == profile
         }
         ccusage = json.loads(pathlib.Path(ccusage_path).read_text())
+        cached_months = {v["month"] for k, v in sessions.items() if k.startswith(profile + ":")}
+        if not profile_keys and any(m.get("period") in cached_months and m.get("totalTokens")
+                                    for m in ccusage.get("monthly", [])):
+            raise ValueError("Empty Hermes dump overlaps cached cloud activity")
         if session_keys_are_covered_by_ccusage(
             sessions, profile_keys, ccusage
         ):
@@ -303,7 +315,7 @@ def main():
         "excludedSessionCount": len(excluded_keys),
         # The direct cloud report already contains these tokens. Retain just
         # the count so a reconnect can be distinguished from missing history.
-        "excludedTokens": sum(sessions[key][c] for key in excluded_keys for c in COMPONENTS),
+        "excludedMonthly": selected_usage(sessions, excluded_keys),
     }, sys.stdout)
 
 

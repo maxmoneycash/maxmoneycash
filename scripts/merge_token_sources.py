@@ -14,6 +14,7 @@ import pathlib
 import sys
 
 from build_tokens_json import corrected_months
+from hermes_true_usage import covers_usage
 from token_accounting import COMPONENTS, floor_total_tokens
 
 
@@ -233,6 +234,29 @@ def merge_true(sources):
     return {"monthly": monthly, "totals": totals}
 
 
+def mirror_agent(directory, evidence):
+    """Only discount an agent when exactly one complete monthly report matches."""
+    matches = []
+    for name in AGENTS:
+        filename = f"{name}-true.json" if name in ("codex", "kimi") else f"agent-{name}.json"
+        report = optional_scan(directory, filename)
+        months = report.get("monthly") or []
+        if len(months) != len(evidence):
+            continue
+        # Some readers fold reasoning into output. Compare both possible
+        # representations alongside the total and every other component.
+        def matches_month(row):
+            expected = evidence.get(row.get("month"))
+            if not expected:
+                return False
+            folded = expected["totalTokens"] - sum(expected[c] for c in COMPONENTS if c != "outputTokens")
+            return (row.get("outputTokens") in (expected["outputTokens"], folded)
+                    and all(row.get(k, 0) == v for k, v in expected.items() if k != "outputTokens"))
+        if {m["month"] for m in months} == set(evidence) and all(matches_month(m) for m in months):
+            matches.append(name)
+    return matches[0] if len(matches) == 1 else None
+
+
 def main():
     if len(sys.argv) < 3:
         print("usage: merge_token_sources.py <out_dir> <label>:<src_dir> [<label>:<src_dir> ...]", file=sys.stderr)
@@ -249,23 +273,6 @@ def main():
         src_dirs.append(pathlib.Path(path))
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    # Save per-source totals so renderers can show local vs cloud split.
-    sources = []
-    for label, d in zip(labels, src_dirs):
-        try:
-            monthly = load(d, "monthly.json")
-            totals = dict(monthly.get("totals", {}))
-            floor_total_tokens(totals)
-        except FileNotFoundError:
-            totals = {}
-        source = {"label": label, "totals": totals}
-        if label == "cloud":
-            hermes = optional_scan(d, "hermes-true.json")
-            if "excludedTokens" in hermes:
-                source["mirroredHermesTokens"] = hermes["excludedTokens"]
-        sources.append(source)
-    (out_dir / "sources.json").write_text(json.dumps(sources))
-
     # monthly
     monthly_sources = [load(d, "monthly.json") for d in src_dirs]
     if len(src_dirs) > 1:
@@ -277,6 +284,24 @@ def main():
                 report, agents, optional_scan(directory, "codex-true.json"),
                 optional_scan(directory, "kimi-true.json"),
             )
+    # Compare the rows that enter the ledger. A scanner's raw header can
+    # survive a failed read or precede a per-machine Codex/Kimi correction.
+    sources = []
+    for label, directory, report in zip(labels, src_dirs, monthly_sources):
+        totals = merge_monthly([report])["totals"]
+        source = {"label": label, "totals": totals}
+        if label == "cloud":
+            evidence = optional_scan(directory, "hermes-true.json").get("excludedMonthly", {})
+            if evidence and not covers_usage(report, evidence):
+                raise ValueError("Corrected cloud scan no longer covers mirrored Hermes usage")
+            mirrored = sum(m["totalTokens"] for m in evidence.values())
+            source["mirroredHermesTokens"] = mirrored
+            if mirrored:
+                host = mirror_agent(directory, evidence)
+                if host:
+                    source["mirroredAgent"] = host
+        sources.append(source)
+    (out_dir / "sources.json").write_text(json.dumps(sources))
     merged = merge_monthly(monthly_sources)
     if len(src_dirs) > 1:
         merged["correctedBySource"] = True
