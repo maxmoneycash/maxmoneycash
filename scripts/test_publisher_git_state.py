@@ -167,6 +167,116 @@ class PublisherGitStateTests(unittest.TestCase):
         self.assertEqual((self.repo / "data/tokens.json").read_bytes(), before)
         self.assertEqual((self.repo / ".git/index").read_bytes(), index_before)
 
+    def queue_snapshot(self):
+        self.write_total(1_030_000_000)
+        self.git("remote", "set-url", "origin", str(self.root / "offline.git"))
+        result = self.run_publisher()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.git("remote", "set-url", "origin", str(self.remote))
+        self.assertEqual(self.git("rev-parse", "refs/tokenstats/pending-push"), self.git("rev-parse", "HEAD"))
+        return self.git("rev-parse", "HEAD:data/tokens.json")
+
+    def upstream_change(self, file, content):
+        upstream = self.root / "upstream"
+        subprocess.run(["git", "clone", "-q", "--branch", "main", str(self.remote), str(upstream)], check=True)
+        (upstream / file).write_text(content)
+        subprocess.run(["git", "-C", str(upstream), "-c", "user.name=Upstream",
+                        "-c", "user.email=upstream@example.invalid", "-c", "commit.gpgsign=false",
+                        "commit", "-qm", "upstream change", "--", file], check=True)
+        subprocess.run(["git", "-C", str(upstream), "push", "-q", "origin", "main"], check=True)
+
+    def test_failed_push_recovers_once_over_a_new_card_render(self):
+        blob = self.queue_snapshot()
+        self.upstream_change("README.md", "new cards\n")
+        result = self.run_publisher("--retry-queued")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("published queued token stats", result.stdout)
+        self.assertEqual(self.git("rev-parse", "origin/main:data/tokens.json"), blob)
+        self.assertEqual(self.git("show", "origin/main:README.md"), "new cards")
+        head = self.git("rev-parse", "HEAD")
+        self.assertEqual(self.git("rev-parse", "origin/main"), head)
+        self.assertFalse(self.git("for-each-ref", "refs/tokenstats/"))
+        self.git("remote", "set-url", "origin", str(self.root / "offline.git"))
+        again = self.run_publisher("--retry-queued")
+        self.assertEqual((again.returncode, again.stdout, again.stderr), (0, "", ""))
+        self.assertEqual(self.git("rev-parse", "HEAD"), head)
+
+    def test_next_collector_can_retry_before_a_timeout_but_only_in_live_mode(self):
+        blob = self.queue_snapshot()
+        remote = self.git("rev-parse", "origin/main")
+        (self.root / "Library" / "Logs").mkdir(parents=True)
+        for name, code in (("lockf", 0), ("fixture-turbotokens", 124)):
+            program = self.bin / name
+            program.write_text(f"#!/bin/sh\nexit {code}\n")
+            program.chmod(0o755)
+        # Only a local bare remote is available. Stop on the failed scan.
+        (self.repo / "scripts" / "reconcile_server.py").write_text("raise SystemExit(0)\n")
+        (self.repo / "scripts" / "validate_monthly_scope.py").write_text("raise SystemExit(1)\n")
+        for flags in ({"TOKENSTATS_OFFLINE": "1"}, {"TOKENSTATS_NO_GIT": "1"}, {}):
+            result = subprocess.run(["bash", str(self.repo / "scripts/collect_tokens.sh")],
+                                    capture_output=True, text=True, timeout=45,
+                                    env={"PATH": f"{self.bin}:{os.environ['PATH']}",
+                                         "HOME": str(self.root), "TMPDIR": str(self.root),
+                                         "CCUSAGE": str(self.bin / "fixture-turbotokens"), **flags})
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("monthly timed out", result.stdout, result.stderr)
+            if flags:
+                self.assertEqual(self.git("rev-parse", "origin/main"), remote)
+            else:
+                self.assertIn("published queued token stats", result.stdout)
+                self.assertEqual(self.git("rev-parse", "origin/main:data/tokens.json"), blob)
+
+    def test_recovery_does_not_rebase_over_an_upstream_ledger(self):
+        blob = self.queue_snapshot()
+        self.upstream_change("data/tokens.json", "newer upstream data\n")
+        self.assertEqual(self.run_publisher("--retry-queued").returncode, 0)
+        self.assertEqual(self.git("show", "origin/main:data/tokens.json"), "newer upstream data")
+        self.assertEqual(self.git("rev-parse", "HEAD:data/tokens.json"), blob)
+        self.assertEqual(self.git("status", "--porcelain"), "")
+
+    def test_retry_leaves_edits_and_new_local_commits_alone(self):
+        self.queue_snapshot()
+        remote = self.git("rev-parse", "origin/main")
+        (self.repo / "README.md").write_text("work in progress\n")
+        for stage in ("unstaged", "staged", "committed"):
+            if stage == "staged":
+                self.git("add", "README.md")
+            if stage == "committed":
+                self.git("commit", "-qm", "work in progress")
+            before = self.git("status", "--porcelain")
+            result = self.run_publisher("--retry-queued")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(self.git("status", "--porcelain"), before)
+            self.assertEqual(self.git("rev-parse", "origin/main"), remote)
+
+    def test_no_retry_of_unrelated_history_even_with_a_collector_subject(self):
+        (self.repo / "README.md").write_text("private draft\n")
+        self.git("commit", "-qm", "chore: token stats 2026-12-14T07:00Z", "--", "README.md")
+        self.queue_snapshot()
+        remote = self.git("rev-parse", "origin/main")
+        result = self.run_publisher("--retry-queued")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.git("rev-parse", "origin/main"), remote)
+
+    def test_retry_stays_queued_when_offline_then_recovers(self):
+        blob = self.queue_snapshot()
+        self.git("remote", "set-url", "origin", str(self.root / "offline.git"))
+        missed = self.run_publisher("--retry-queued")
+        self.assertEqual(missed.returncode, 0, missed.stderr)
+        self.assertIn("still offline", missed.stdout)
+        self.git("remote", "set-url", "origin", str(self.remote))
+        res = self.run_publisher("--retry-queued")
+        self.assertIn("published queued token stats", res.stdout)
+        self.assertEqual(self.git("rev-parse", "origin/main:data/tokens.json"), blob)
+
+    def test_uncertain_push_acknowledgment_does_not_replay_an_accepted_commit(self):
+        self.queue_snapshot()
+        self.git("push", "-q", "origin", "main")
+        remote = self.git("rev-parse", "origin/main")
+        self.assertEqual(self.run_publisher("--retry-queued").returncode, 0)
+        self.assertFalse(self.git("for-each-ref", "refs/tokenstats/"))
+        self.assertEqual(self.git("rev-parse", "origin/main"), remote)
+
     def test_normal_generated_changes_publish(self):
         self.write_total(1_030_000_000)
         result = self.run_publisher()

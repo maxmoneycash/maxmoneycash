@@ -153,6 +153,12 @@ else
     || log "WARNING: server drift check refused or failed (see $RECONCILE_LOG)"
 fi
 
+# Recover previously accepted data even if this scan later times out. The
+# normal collector already holds the lock. Audit and offline runs never retry.
+if [ -z "$AUDIT_DIR" ] && [ "$OFFLINE" != "1" ] && [ "${TOKENSTATS_NO_GIT:-0}" != "1" ]; then
+  bash "$REPO_DIR/scripts/publish_tokens.sh" "$REPO_DIR" --lock-held --retry-queued
+fi
+
 # Under $TMPDIR explicitly: macOS mktemp without a template ignores TMPDIR.
 TMP=$(mktemp -d "${TMPDIR%/}/tokenstats.XXXXXX")
 LOCAL="$TMP/local"
