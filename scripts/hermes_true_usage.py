@@ -301,6 +301,9 @@ def main():
         "generated_at": generated,
         "excludedProfiles": sorted(set(covered_profiles)),
         "excludedSessionCount": len(excluded_keys),
+        # The direct cloud report already contains these tokens. Retain just
+        # the count so a reconnect can be distinguished from missing history.
+        "excludedTokens": sum(sessions[key][c] for key in excluded_keys for c in COMPONENTS),
     }, sys.stdout)
 
 

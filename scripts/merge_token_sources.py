@@ -258,7 +258,12 @@ def main():
             floor_total_tokens(totals)
         except FileNotFoundError:
             totals = {}
-        sources.append({"label": label, "totals": totals})
+        source = {"label": label, "totals": totals}
+        if label == "cloud":
+            hermes = optional_scan(d, "hermes-true.json")
+            if "excludedTokens" in hermes:
+                source["mirroredHermesTokens"] = hermes["excludedTokens"]
+        sources.append(source)
     (out_dir / "sources.json").write_text(json.dumps(sources))
 
     # monthly

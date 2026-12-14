@@ -317,7 +317,7 @@ if [ "$COUNTER_IS_TURBOTOKENS" = "1" ] && ! grep -q '^agent-' "$SCAN_FAILURES"; 
 fi
 
 # --- collect from the cloud agent-host. Best-effort: if the box is offline or
-#     unreachable, we still publish the local stats.
+#     unreachable, publish only if the cache still covers previous usage.
 if [ "$OFFLINE" = "1" ]; then
   log "offline: skipping cloud box; Hermes from its committed cache"
   run_scan hermes-cache "$LOCAL/hermes-true.json" "$EMPTY_TRUE" \
@@ -397,7 +397,11 @@ fi
 #     falls back to empty and can erase one agent while the overall total
 #     still rises (2026-10-20: Codex 39.85B -> 22.69B). Same audited Codex
 #     correction exception as above. ---
-AGENT_DROPS=$(python3 "$REPO_DIR/scripts/agent_drops.py" data/tokens.json "$TMP/tokens.out")
+# A larger local scan can hide lost cloud usage. Never exempt a source
+# loss from this check, even during the one-time Codex correction.
+if ! AGENT_DROPS=$(python3 "$REPO_DIR/scripts/agent_drops.py" data/tokens.json "$TMP/tokens.out"); then
+  log "ERROR: source continuity check failed, keeping previous tokens.json"; exit 1
+fi
 if [ -n "$AGENT_DROPS" ] && ! { [ "$OLD_CODEX_CORRECTED" = 0 ] && [ "$NEW_CODEX_CORRECTED" = 1 ] && [ "$OLD_SOURCES" = "$NEW_SOURCES" ]; }; then
   log "ERROR: agent total dropped ($AGENT_DROPS) — scan glitch, keeping previous tokens.json"; exit 1
 fi

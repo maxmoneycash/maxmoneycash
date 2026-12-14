@@ -5,7 +5,9 @@ falls back to empty JSON, which can erase one agent while the overall total
 still grows: on 2026-10-20 agent-codex and codex-true timed out under load
 and data/tokens.json published Codex at 22.69B instead of 39.85B.
 
-Usage: agent_drops.py OLD_LEDGER NEW_LEDGER  (prints "" when nothing fell)
+Usage: agent_drops.py OLD_LEDGER NEW_LEDGER
+Print agent drops for the collector's one-time Codex correction check.
+Exit unsuccessfully if a separate cloud or frozen source lost history.
 """
 import json
 import sys
@@ -14,10 +16,55 @@ import sys
 TOLERANCE = 0.005
 
 
+def cloud_counts(ledger):
+    """Separate direct usage from Hermes without adding a mirrored session twice."""
+    rows = ledger.get("sources") or []
+    sources = {row["label"]: row for row in rows}
+    if len(rows) != len(sources):
+        raise ValueError("Duplicate source labels")
+
+    def count(label):
+        value = (sources.get(label, {}).get("totals") or {}).get("totalTokens", 0)
+        if type(value) is not int or value < 0:
+            raise ValueError(f"Invalid token count for {label}")
+        return value
+
+    cloud = sources.get("cloud", {})
+    direct = count("cloud")
+    cached = count("cloud-hermes")
+    mirrored = cloud.get("mirroredHermesTokens", 0)
+    if type(mirrored) is not int or not 0 <= mirrored <= direct:
+        raise ValueError("Invalid mirrored Hermes token count")
+    counts = {"cloud + Hermes": direct + cached,
+              "cloud-baseline": count("cloud-baseline"),
+              "local-purge-baseline": count("local-purge-baseline")}
+    # Older online ledgers do not say how much of the direct scan was
+    # mirrored. Only the combined cloud volume is comparable in that case.
+    if not direct or "mirroredHermesTokens" in cloud:
+        counts["direct cloud"] = direct - mirrored
+        counts["Hermes"] = cached + mirrored
+    return counts, mirrored
+
+
+def source_drops(old, new):
+    before, _ = cloud_counts(old)
+    after, _ = cloud_counts(new)
+    if "direct cloud" in before and "direct cloud" not in after:
+        return ["missing cloud overlap count"]
+    return [f"{name} {total}->{after[name]}" for name, total in before.items()
+            if after[name] < total]
+
+
 def agent_totals(ledger):
     agents = (ledger or {}).get("agents") or {}
-    return {name: ((agent or {}).get("totals") or {}).get("totalTokens") or 0
-            for name, agent in agents.items()}
+    totals = {name: ((agent or {}).get("totals") or {}).get("totalTokens") or 0
+              for name, agent in agents.items()}
+    # Only compare the complete Hermes count. A proven mirror is already
+    # included in cloud usage and must never be added to the headline.
+    _, mirrored = cloud_counts(ledger or {})
+    if mirrored:
+        totals["hermes"] = totals.get("hermes", 0) + mirrored
+    return totals
 
 
 def drops(old, new, tolerance=TOLERANCE):
@@ -35,6 +82,10 @@ def main(argv):
         old = {}
     with open(argv[2]) as handle:
         new = json.load(handle)
+    lost = source_drops(old, new)
+    if lost:
+        print("Source total dropped: " + "; ".join(lost), file=sys.stderr)
+        sys.exit(1)
     print("; ".join(drops(old, new)))
 
 
