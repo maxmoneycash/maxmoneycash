@@ -146,6 +146,8 @@ fi
 # the drift protection down with it, which is exactly when it is needed.
 if [ -n "$AUDIT_DIR" ]; then
   log "audit mode ($AUDIT_DIR): skipping server drift check"
+elif [ "$OFFLINE" = 1 ]; then
+  log "offline mode, skipping server drift check"
 else
   RECONCILE_LOG="$HOME/Library/Logs/tokenstats-reconcile.log"
   python3 "$REPO_DIR/scripts/reconcile_server.py" >> "$RECONCILE_LOG" 2>&1 \
@@ -422,8 +424,8 @@ if [ -n "$AUDIT_DIR" ]; then
 fi
 mv "$TMP/tokens.out" data/tokens.json
 
-if [ "${TOKENSTATS_NO_GIT:-0}" = "1" ]; then
-  log "audit mode: rebuilt token artifacts without committing or pushing"
+if [ "${TOKENSTATS_NO_GIT:-0}" = "1" ] || [ "$OFFLINE" = 1 ]; then
+  log "rebuilt token artifacts without committing or pushing"
   exit 0
 fi
 

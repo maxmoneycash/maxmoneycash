@@ -179,7 +179,9 @@ class PublisherGitStateTests(unittest.TestCase):
     def upstream_change(self, file, content):
         upstream = self.root / "upstream"
         subprocess.run(["git", "clone", "-q", "--branch", "main", str(self.remote), str(upstream)], check=True)
+        (upstream / file).parent.mkdir(parents=True, exist_ok=True)
         (upstream / file).write_text(content)
+        subprocess.run(["git", "-C", str(upstream), "add", "--", file], check=True)
         subprocess.run(["git", "-C", str(upstream), "-c", "user.name=Upstream",
                         "-c", "user.email=upstream@example.invalid", "-c", "commit.gpgsign=false",
                         "commit", "-qm", "upstream change", "--", file], check=True)
@@ -187,12 +189,16 @@ class PublisherGitStateTests(unittest.TestCase):
 
     def test_failed_push_recovers_once_over_a_new_card_render(self):
         blob = self.queue_snapshot()
+        self.git("config", "rebase.updateRefs", "true")
+        original = self.git("rev-parse", "HEAD")
+        self.git("branch", "user-backup")
         self.upstream_change("README.md", "new cards\n")
         result = self.run_publisher("--retry-queued")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("published queued token stats", result.stdout)
         self.assertEqual(self.git("rev-parse", "origin/main:data/tokens.json"), blob)
         self.assertEqual(self.git("show", "origin/main:README.md"), "new cards")
+        self.assertEqual(self.git("rev-parse", "user-backup"), original)
         head = self.git("rev-parse", "HEAD")
         self.assertEqual(self.git("rev-parse", "origin/main"), head)
         self.assertFalse(self.git("for-each-ref", "refs/tokenstats/"))
@@ -210,7 +216,9 @@ class PublisherGitStateTests(unittest.TestCase):
             program.write_text(f"#!/bin/sh\nexit {code}\n")
             program.chmod(0o755)
         # Only a local bare remote is available. Stop on the failed scan.
-        (self.repo / "scripts" / "reconcile_server.py").write_text("raise SystemExit(0)\n")
+        attempted = self.root / "reconciled"
+        (self.repo / "scripts" / "reconcile_server.py").write_text(
+            f"from pathlib import Path\nPath({str(attempted)!r}).touch()\n")
         (self.repo / "scripts" / "validate_monthly_scope.py").write_text("raise SystemExit(1)\n")
         for flags in ({"TOKENSTATS_OFFLINE": "1"}, {"TOKENSTATS_NO_GIT": "1"}, {}):
             result = subprocess.run(["bash", str(self.repo / "scripts/collect_tokens.sh")],
@@ -220,6 +228,8 @@ class PublisherGitStateTests(unittest.TestCase):
                                          "CCUSAGE": str(self.bin / "fixture-turbotokens"), **flags})
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("monthly timed out", result.stdout, result.stderr)
+            if flags.get("TOKENSTATS_OFFLINE"):
+                self.assertFalse(attempted.exists())
             if flags:
                 self.assertEqual(self.git("rev-parse", "origin/main"), remote)
             else:
@@ -233,6 +243,43 @@ class PublisherGitStateTests(unittest.TestCase):
         self.assertEqual(self.git("show", "origin/main:data/tokens.json"), "newer upstream data")
         self.assertEqual(self.git("rev-parse", "HEAD:data/tokens.json"), blob)
         self.assertEqual(self.git("status", "--porcelain"), "")
+
+        self.write_total(1_070_000_000)
+        refused = self.run_publisher()
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertEqual(self.git("show", "origin/main:data/tokens.json"), "newer upstream data")
+
+    def test_rebase_preserves_untracked_and_ignored_card_paths(self):
+        self.queue_snapshot()
+        self.upstream_change("assets/extra.txt", "new remote asset")
+        local = self.repo / "assets" / "extra.txt"
+        local.parent.mkdir()
+        local.write_text("user file")
+        for ignored in (False, True):
+            if ignored:
+                (self.repo / ".git/info/exclude").write_text("assets/extra.txt\n")
+            for args in (("--retry-queued",), ()):
+                before = self.git("rev-parse", "HEAD")
+                result = self.run_publisher(*args)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(self.git("rev-parse", "HEAD"), before)
+                self.assertEqual(local.read_text(), "user file")
+                self.assertEqual(self.git("show", "origin/main:assets/extra.txt"), "new remote asset")
+
+    def test_offline_publisher_keeps_queue_even_when_new_data_is_ready(self):
+        self.queue_snapshot()
+        remote = self.git("rev-parse", "origin/main")
+        self.write_total(1_070_000_000)
+        env = {**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}",
+               "HOME": str(self.root), "TMPDIR": str(self.root), "TOKENSTATS_OFFLINE": "1"}
+        for args in (("--retry-queued",), ()):
+            result = subprocess.run(["bash", str(self.repo / "scripts/publish_tokens.sh"),
+                                     str(self.repo), "--lock-held", *args],
+                                    capture_output=True, text=True, env=env, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.git("rev-parse", "origin/main"), remote)
+        self.assertTrue(self.git("rev-parse", "refs/tokenstats/pending-push"))
+
 
     def test_retry_leaves_edits_and_new_local_commits_alone(self):
         self.queue_snapshot()
@@ -248,6 +295,10 @@ class PublisherGitStateTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(self.git("status", "--porcelain"), before)
             self.assertEqual(self.git("rev-parse", "origin/main"), remote)
+
+        self.write_total(1_080_000_000)
+        self.assertEqual(self.run_publisher().returncode, 0)
+        self.assertEqual(self.git("rev-parse", "origin/main"), remote)
 
     def test_no_retry_of_unrelated_history_even_with_a_collector_subject(self):
         (self.repo / "README.md").write_text("private draft\n")
