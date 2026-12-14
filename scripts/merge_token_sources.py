@@ -14,7 +14,7 @@ import pathlib
 import sys
 
 from build_tokens_json import corrected_months
-from hermes_true_usage import covers_usage
+from hermes_true_usage import check_cloud_overlap
 from token_accounting import COMPONENTS, floor_total_tokens
 
 
@@ -235,12 +235,12 @@ def merge_true(sources):
 
 
 def mirror_agent(directory, evidence):
-    """Only discount an agent when exactly one complete monthly report matches."""
+    """Require one agent with an exact match in every mirrored month."""
     matches = []
     for name in AGENTS:
         filename = f"{name}-true.json" if name in ("codex", "kimi") else f"agent-{name}.json"
         report = optional_scan(directory, filename)
-        months = report.get("monthly") or []
+        months = [m for m in report.get("monthly") or [] if m.get("month") in evidence]
         if len(months) != len(evidence):
             continue
         # Some readers fold reasoning into output. Compare both possible
@@ -291,9 +291,9 @@ def main():
         totals = merge_monthly([report])["totals"]
         source = {"label": label, "totals": totals}
         if label == "cloud":
-            evidence = optional_scan(directory, "hermes-true.json").get("excludedMonthly", {})
-            if evidence and not covers_usage(report, evidence):
-                raise ValueError("Corrected cloud scan no longer covers mirrored Hermes usage")
+            hermes = optional_scan(directory, "hermes-true.json")
+            evidence = hermes.get("excludedMonthly", {})
+            check_cloud_overlap(report, evidence, hermes.get("retainedMonths", []))
             mirrored = sum(m["totalTokens"] for m in evidence.values())
             source["mirroredHermesTokens"] = mirrored
             if mirrored:

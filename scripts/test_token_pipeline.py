@@ -1771,6 +1771,44 @@ class TokenPipelineTests(unittest.TestCase):
             self.assertEqual(agent_drops.agent_totals(online)["hermes"], 44)
             self.assertEqual(online["agents"]["hermes"]["totals"]["totalTokens"], 4)
 
+    def test_mirror_host_requires_unique_rows_only_in_the_covered_months(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            direct = pathlib.Path(tmp)
+            write_scan(direct, {"claude": {"2026-08": {"claude-opus-5": (10, 0, 0, 0)},
+                                            "2026-09": {"claude-opus-5": (40, 0, 0, 0)}}}, {})
+            evidence = {"2026-09": {"inputTokens": 40, "outputTokens": 0, "cacheReadTokens": 0,
+                                    "cacheCreationTokens": 0, "totalTokens": 40}}
+            self.assertEqual(merge.mirror_agent(direct, evidence), "claude")
+            host = direct / "agent-claude.json"
+            doc = json.loads(host.read_text())
+            doc["monthly"].append(dict(doc["monthly"][-1]))
+            host.write_text(json.dumps(doc))
+            self.assertIsNone(merge.mirror_agent(direct, evidence))
+
+    def test_incomplete_mirror_cannot_double_count_a_retained_session(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dump, report = (pathlib.Path(tmp) / n for n in ("dump.json", "report.json"))
+            sessions = [{"profile": "main", "id": str(n), "started_at": 1_788_480_000,
+                         "model": "claude-opus-5", "input_tokens": n} for n in (40, 20)]
+            def scan(rows, total):
+                dump.write_text(json.dumps(rows))
+                report.write_text(json.dumps({"monthly": [{"period": "2026-09",
+                    "inputTokens": total, "totalTokens": total}]}))
+                return subprocess.run([sys.executable, str(ROOT / "hermes_true_usage.py"),
+                                       str(dump), "--exclude-covered-dump-profile", "main", str(report)],
+                                      env={**os.environ, "TOKENSTATS_CACHE_DIR": tmp}, capture_output=True)
+
+            self.assertEqual(scan(sessions, 60).returncode, 0)
+            for partial in (39, 60):
+                result = scan(sessions[:1], partial)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse(result.stdout)
+                self.assertIn(b"Cannot separate", result.stderr)
+            # Only the active 40 appear in the direct scan. Keep the other
+            # 20 in the cache, then allow the full mirror to come back.
+            self.assertEqual(json.loads(scan(sessions[:1], 40).stdout)["totals"]["totalTokens"], 20)
+            self.assertEqual(json.loads(scan(sessions, 60).stdout)["totals"]["totalTokens"], 0)
+
     def test_collector_refuses_lost_direct_cloud_history_with_growing_local_usage(self):
         with tempfile.TemporaryDirectory() as tmp:
             ledger = stale_ledger(total=1_000)
