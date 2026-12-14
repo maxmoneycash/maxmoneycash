@@ -307,6 +307,105 @@ class TokenPipelineTests(unittest.TestCase):
             with self.assertRaises(TimeoutError):
                 update_readme.fetch_snapshot({})
 
+    def test_placeholder_recovery_conserves_tokens_and_existing_quotes(self):
+        month = {"period": "2026-12", "inputTokens": 3_000_000, "totalCost": 7,
+                 "modelBreakdowns": [
+                     {"modelName": "model_placeholder_m318", "inputTokens": 1_000_000, "cost": 7},
+                     {"modelName": "model_placeholder_m318", "inputTokens": 1_000_000, "cost": 0},
+                     {"modelName": "gemini-3.8-flash", "inputTokens": 1_000_000, "cost": 0},
+                 ]}
+        for period, expected in [("2026-12", 8.5), ("2027-01", 10)]:
+            priced = build.price_model_breakdowns({**month, "period": period})
+            self.assertEqual(sum(r["inputTokens"] for r in priced), 3_000_000)
+            self.assertEqual(sum(r["cost"] for r in priced), 7)
+            self.assertAlmostEqual(sum(r["listValue"] for r in priced), expected)
+
+    def test_agent_corrections_keep_separate_source_quotes_until_pricing(self):
+        for agent, corrected in (("codex", 1_000_000), ("codex", 500_000), ("kimi", 500_000)):
+            with self.subTest(agent=agent, corrected=corrected), tempfile.TemporaryDirectory() as tmp:
+                directory = pathlib.Path(tmp)
+                name = "model_placeholder_m318"
+                model = "gpt-6.3-astra" if agent == "codex" else "kimi-k2"
+                million = (1_000_000, 0, 0, 0)
+                write_scan(directory, {
+                    "claude": {"2026-12": {name: million}},
+                    "opencode": {"2026-12": {name: million}},
+                    agent: {"2026-12": {model: million}},
+                }, {})
+                true_row = usage_row((corrected, 0, 0, 0))
+                (directory / f"{agent}-true.json").write_text(json.dumps({
+                    "totals": true_row, "monthly": [
+                        {"month": "2026-12", **true_row, "models": {model: true_row}},
+                    ],
+                }))
+                ledger = build_ledger(directory)
+                self.assertEqual(ledger["totals"]["totalTokens"], 2_000_000 + corrected)
+                rows = {r["modelName"]: r for r in ledger["monthly"][0]["modelBreakdowns"]}
+                self.assertEqual(rows[model]["inputTokens"], corrected)
+                self.assertEqual(rows[name]["inputTokens"], 2_000_000)
+                self.assertEqual(rows[name]["cost"], 1000)
+                self.assertAlmostEqual(rows[name]["listValue"], 1000.75)
+
+    def test_correcting_one_source_preserves_other_agents_quote_on_same_model(self):
+        for corrected in (1_000_000, 500_000):
+            with self.subTest(corrected=corrected), tempfile.TemporaryDirectory() as tmp:
+                directory = pathlib.Path(tmp)
+                name = "gpt-6.3-astra"
+                write_scan(directory, {a: {"2026-12": {name: (1_000_000, 0, 0, 0)}}
+                                       for a in ("claude", "codex")}, {})
+                true_row = usage_row((corrected, 0, 0, 0))
+                (directory / "codex-true.json").write_text(json.dumps({
+                    "totals": true_row, "monthly": [
+                        {"month": "2026-12", **true_row, "models": {name: true_row}},
+                    ],
+                }))
+                ledger = build_ledger(directory)
+                row, = ledger["monthly"][0]["modelBreakdowns"]
+                self.assertEqual(row["inputTokens"], 1_000_000 + corrected)
+                self.assertEqual(row["cost"], 1000)
+                self.assertAlmostEqual(row["listValue"], 1000 + 8 * corrected / 1_000_000)
+
+    def test_identity_correction_keeps_original_unified_month_when_native_agent_advanced(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = pathlib.Path(tmp)
+            name = "gpt-6.3-astra"
+            write_scan(directory, {"codex": {"2026-12": {name: (1_000_000, 0, 0, 0)}}}, {})
+            later = usage_row((1_500_000, 0, 0, 0))
+            doc = {"totals": later, "monthly": [{"month": "2026-12", **later, "models": {name: later}}]}
+            for path in ("agent-codex.json", "codex-true.json"):
+                (directory / path).write_text(json.dumps(doc))
+            ledger = build_ledger(directory)
+            row, = ledger["monthly"][0]["modelBreakdowns"]
+            self.assertEqual(ledger["totals"]["totalTokens"], 1_000_000)
+            self.assertEqual(row["inputTokens"], 1_000_000)
+            self.assertAlmostEqual(row["listValue"], 8)
+
+    def test_cloud_correction_does_not_scale_local_quote_for_same_agent(self):
+        for agent, name, expected in (("codex", "gpt-6.3-astra", 12), ("kimi", "kimi-k2", 8.30)):
+            with self.subTest(agent=agent), tempfile.TemporaryDirectory() as tmp:
+                local, cloud, merged = [pathlib.Path(tmp) / d for d in ("local", "cloud", "merged")]
+                for directory, price, actual in ((local, 8, 1_000_000), (cloud, 0, 500_000)):
+                    write_scan(directory, {agent: {"2026-12": {name: (1_000_000, 0, 0, 0)}}}, {})
+                    path = directory / "monthly.json"
+                    monthly = json.loads(path.read_text())
+                    monthly["monthly"][0]["modelBreakdowns"][0]["cost"] = price
+                    monthly["monthly"][0]["totalCost"] = price
+                    path.write_text(json.dumps(monthly))
+                    for filename, count in ((f"agent-{agent}.json", 1_000_000),
+                                            (f"{agent}-true.json", actual)):
+                        row = usage_row((count, 0, 0, 0), price)
+                        (directory / filename).write_text(json.dumps({
+                            "totals": row, "monthly": [{"month": "2026-12", **row, "models": {name: row}}],
+                        }))
+                subprocess.run([sys.executable, str(ROOT / "merge_token_sources.py"), str(merged),
+                                f"local:{local}", f"cloud:{cloud}"], check=True, capture_output=True)
+                ledger = build_ledger(merged)
+                row, = ledger["monthly"][0]["modelBreakdowns"]
+                self.assertEqual(ledger["totals"]["totalTokens"], 1_500_000)
+                self.assertEqual(row["inputTokens"], 1_500_000)
+                self.assertEqual(row["cost"], 8)
+                self.assertAlmostEqual(row["listValue"], expected)
+
     def test_same_model_quote_does_not_swallow_unquoted_source_tokens(self):
         rows = [
             {"modelName": "gpt-6-sol", **usage_row((1_000_000, 0, 0, 0), 2)},
@@ -1618,6 +1717,30 @@ class TokenPipelineTests(unittest.TestCase):
             self.assertEqual(box.digest("tokens.json"), before)
             self.assertFalse((box.tmp / "audit" / "tokens.json").exists() and "guard accepts" in result.stdout)
 
+    def test_failed_monthly_source_blocks_publication_even_when_no_agent_total_dropped(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            box = CollectorSandbox(tmp, stale_ledger(total=1_000))
+            fake = self.fake_counter(box, codex_fails=True)
+            before = box.digest("tokens.json")
+            result = box.run(CCUSAGE=str(fake), TOKENSTATS_AUDIT_DIR=str(box.tmp / "audit"))
+            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("incomplete monthly scan", result.stdout)
+            self.assertEqual(before, box.digest("tokens.json"))
+
+    def test_successful_empty_reports_must_agree_with_the_native_scan(self):
+        for agent, output, accepted in (("claude", "empty", False), ("muse", "blank", False),
+                                        ("droid", "empty", True)):
+            with self.subTest(agent=agent), tempfile.TemporaryDirectory() as tmp:
+                box = CollectorSandbox(tmp, stale_ledger(total=10))
+                fake = self.fake_counter(box, codex_fails=False, knows_muse=True)
+                cmd = "exit 0" if output == "blank" else """echo '{"monthly":[],"totals":{}}'"""
+                fake.write_text(fake.read_text().replace("  *)", f"  {agent}) {cmd} ;;\n  *)"))
+                before = box.digest("tokens.json")
+                result = box.run(CCUSAGE=str(fake), TOKENSTATS_AUDIT_DIR=str(box.tmp / "audit"))
+                self.assertEqual(result.returncode == 0, accepted, result.stdout + result.stderr)
+                self.assertEqual("guard accepts" in result.stdout, accepted)
+                self.assertEqual(box.digest("tokens.json"), before)
+
     def test_collector_accepts_the_same_ledger_when_every_agent_holds(self):
         with tempfile.TemporaryDirectory() as tmp:
             box = CollectorSandbox(tmp, stale_ledger(generated_at="2026-10-20T16:14:31Z", total=1_000))
@@ -1625,6 +1748,25 @@ class TokenPipelineTests(unittest.TestCase):
             result = box.run(CCUSAGE=str(fake), TOKENSTATS_AUDIT_DIR=str(box.tmp / "audit"))
             self.assertIn("guard accepts", result.stdout, result.stdout + result.stderr)
             self.assertNotIn("agent total dropped", result.stdout)
+
+    def test_strict_pricing_keeps_published_ledger_when_a_month_is_repriced(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            box = CollectorSandbox(tmp, stale_ledger(total=1_000))
+            fake = self.fake_counter(box, codex_fails=False)
+            audit = box.tmp / "audit"
+            options = {"CCUSAGE": str(fake), "TOKENSTATS_AUDIT_DIR": str(audit)}
+            first = box.run(**options)
+            self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+            ledger = json.loads((audit / "tokens.json").read_text())
+            ledger["monthly"][0]["modelBreakdowns"][0]["listValue"] += 50
+            (box.repo / "data/tokens.json").write_text(json.dumps(ledger))
+            before = box.digest("tokens.json")
+            second = box.run(**options, TOKENSTATS_STRICT_PRICING="1")
+            self.assertNotEqual(second.returncode, 0)
+            self.assertIn("unchanged token counts", second.stderr)
+            self.assertNotIn("guard accepts", second.stdout)
+            self.assertEqual(before, box.digest("tokens.json"))
+            self.assertNotEqual(json.loads((audit / "tokens.json").read_text()), ledger)
 
     def test_collector_aborts_on_corrupt_cursor_cache_before_rewriting_ledger(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1669,6 +1811,10 @@ class TokenPipelineTests(unittest.TestCase):
                 result = box.run(CCUSAGE=str(fake), TOKENSTATS_AUDIT_DIR=str(audit),
                                  TOKENSTATS_STRICT_SCANS="1")
                 self.assertIn("guard accepts", result.stdout, result.stdout + result.stderr)
+                scans = (audit / "scan-times.txt").read_text()
+                for name in ("codex", "kimi"):
+                    self.assertEqual(scans.count(f"agent-{name} ok"), 1)
+                    self.assertNotIn(f"{name}-true", scans)
                 agents = json.loads((audit / "tokens.json").read_text())["agents"]
                 if knows_muse:
                     self.assertEqual(agents["muse"]["totals"]["totalTokens"], 100)

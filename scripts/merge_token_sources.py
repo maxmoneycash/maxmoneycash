@@ -13,6 +13,7 @@ import json
 import pathlib
 import sys
 
+from build_tokens_json import corrected_months
 from token_accounting import COMPONENTS, floor_total_tokens
 
 
@@ -26,6 +27,13 @@ def load(d, name):
     if not text.strip():
         raise FileNotFoundError(d / name)
     return json.loads(text)
+
+
+def optional_scan(directory, name):
+    try:
+        return load(directory, name)
+    except FileNotFoundError:
+        return {"monthly": [], "totals": {}}
 
 
 def merge_monthly(sources):
@@ -255,7 +263,19 @@ def main():
 
     # monthly
     monthly_sources = [load(d, "monthly.json") for d in src_dirs]
-    (out_dir / "monthly.json").write_text(json.dumps(merge_monthly(monthly_sources)))
+    if len(src_dirs) > 1:
+        # Keep quotes associated with the machine that recorded them. Once
+        # merged, a changed cloud counter could also scale a local quote.
+        for directory, report in zip(src_dirs, monthly_sources):
+            agents = {a: optional_scan(directory, f"agent-{a}.json") for a in ("codex", "kimi")}
+            report["monthly"] = corrected_months(
+                report, agents, optional_scan(directory, "codex-true.json"),
+                optional_scan(directory, "kimi-true.json"),
+            )
+    merged = merge_monthly(monthly_sources)
+    if len(src_dirs) > 1:
+        merged["correctedBySource"] = True
+    (out_dir / "monthly.json").write_text(json.dumps(merged))
 
     # daily
     daily_sources = [load(d, "daily.json") for d in src_dirs]

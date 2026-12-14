@@ -99,19 +99,47 @@ def aggregate_model_map(models):
 
 def replace_agent_month(month, reported, corrected, reported_model_predicate=None):
     """Replace one ccusage agent slice with its independently verified truth."""
+    reported_models = aggregate_model_map(reported.get("models"))
+    corrected_models = aggregate_model_map(corrected.get("models"))
+    # With native counters the two reports describe the same later scan.
+    # Do not graft newer counters or model names onto the unified snapshot.
+    if (all(reported.get(c, 0) == corrected.get(c, 0) for c in COMPONENTS + ["totalTokens"])
+            and reported_models == corrected_models):
+        return
     for c in COMPONENTS + ["totalTokens"]:
         month[c] = max(0, month.get(c, 0) - reported.get(c, 0)) + corrected.get(c, 0)
 
-    grouped = {
-        row["modelName"]: row
-        for row in aggregate_breakdowns(month.get("modelBreakdowns", []))
-    }
-    reported_models = aggregate_model_map(reported.get("models"))
-    corrected_models = aggregate_model_map(corrected.get("models"))
-    if reported_model_predicate:
-        for key, row in grouped.items():
-            if key not in reported_models and reported_model_predicate(key):
-                reported_models[key] = row
+    # A model may have a priced local row and an unpriced cloud row. Keep
+    # them apart until pricing, including across consecutive agent corrections.
+    sources = {}
+    for raw in month.get("modelBreakdowns", []):
+        key = canonical_model(raw.get("modelName") or raw.get("model"))
+        if key:
+            sources.setdefault(key, []).append(raw)
+
+    untouched = []
+    grouped = {}
+    for key, rows in sources.items():
+        if key not in reported_models and reported_model_predicate and reported_model_predicate(key):
+            reported_models.update((r["modelName"], r) for r in aggregate_breakdowns(rows))
+        prior = reported_models.get(key)
+        after = corrected_models.get(key)
+        if not prior:
+            untouched.extend(rows)
+            continue
+        if after and all(prior[c] == after[c] for c in COMPONENTS):
+            # Identical counters need no subtraction or repricing.
+            untouched.extend(rows)
+            del reported_models[key], corrected_models[key]
+            continue
+        # If one source matches the agent slice exactly, only replace it.
+        for i, row in enumerate(rows):
+            if all((row.get(c) or 0) == prior[c] for c in COMPONENTS + ["cost"]):
+                untouched.extend(rows[:i] + rows[i + 1:])
+                rows = [row]
+                break
+        for row in aggregate_breakdowns(rows):
+            grouped[key] = row
     for key, raw in reported_models.items():
         if key not in grouped:
             continue
@@ -138,8 +166,8 @@ def replace_agent_month(month, reported, corrected, reported_model_predicate=Non
         if reported_row and reported_total > 0:
             row["cost"] += (reported_row.get("cost", 0) or 0) * model_total(raw) / reported_total
 
-    month["modelBreakdowns"] = aggregate_breakdowns(grouped.values())
-    month["modelsUsed"] = [row["modelName"] for row in month["modelBreakdowns"]]
+    month["modelBreakdowns"] = untouched + aggregate_breakdowns(grouped.values())
+    month["modelsUsed"] = [r["modelName"] for r in aggregate_breakdowns(month["modelBreakdowns"])]
 
 
 def cap_model_breakdowns(month):
@@ -199,7 +227,7 @@ def price_model_breakdowns(month):
             if raw_totals[name][c] else 0
             for c in COMPONENTS
         }
-        row["listValue"] = row["cost"] + reference_cost(name, components)
+        row["listValue"] = row["cost"] + reference_cost(name, components, month.get("period"))
     return rows
 
 
@@ -220,6 +248,58 @@ def conserve_agent_rows(agent):
         floor_total_tokens(month)
         for model in (month.get("models") or {}).values():
             floor_total_tokens(model)
+
+
+def rep_total(rep):
+    return rep.get("totalTokens") or sum(rep.get(c, 0) for c in COMPONENTS)
+
+
+def corrected_months(unified, agents_raw, codex_true, kimi_true):
+    """Apply corrections within one machine's scan before combining models."""
+    codex_rep = {m["month"]: m for m in agents_raw["codex"].get("monthly") or []}
+    codex_tru = {m["month"]: m for m in codex_true.get("monthly") or []}
+    kimi_rep = {m["month"]: m for m in agents_raw["kimi"].get("monthly") or []}
+    kimi_tru = {m["month"]: m for m in kimi_true["monthly"]}
+
+    if rep_total(agents_raw["codex"].get("totals") or {}) > 0 and rep_total(codex_true.get("totals") or {}) <= 0:
+        raise RuntimeError("codex true counter is empty while ccusage reported data")
+    if rep_total(agents_raw["kimi"].get("totals") or {}) > 0 and rep_total(kimi_true.get("totals") or {}) <= 0:
+        raise RuntimeError("kimi true counter is empty while ccusage reported data")
+
+    monthly = []
+    for m in unified["monthly"]:
+        m = dict(m)
+        month = m["period"]
+
+        # ccusage's Codex adapter sums repeated cumulative token_count events.
+        # Replace that slice before adding side sources or the frozen baseline.
+        crep = codex_rep.get(month)
+        if crep:
+            replace_agent_month(
+                m,
+                crep,
+                codex_tru.get(month, {"models": {}}),
+                reported_model_predicate=lambda name: "codex" in name,
+            )
+
+        # Correct kimi (ccusage reads user-history, missing token metadata).
+        krep = kimi_rep.get(month)
+        ktru = kimi_tru.get(month)
+        if krep and rep_total(krep):
+            replace_agent_month(m, krep, infer_single_reported_model(krep, ktru or {"models": {}}))
+
+        # Rebuild the month's cost from the (possibly corrected) model rows.
+        breakdowns = []
+        total_cost = 0.0
+        for b in m.get("modelBreakdowns", []):
+            total_cost += b.get("cost", 0)
+            breakdowns.append(dict(b))
+        m["modelBreakdowns"] = breakdowns
+        m["totalCost"] = total_cost
+        floor_total_tokens(m)
+        monthly.append(m)
+
+    return monthly
 
 
 def main():
@@ -259,51 +339,10 @@ def main():
     except FileNotFoundError:
         sources = []
 
-    codex_rep = {m["month"]: m for m in agents_raw["codex"].get("monthly") or []}
-    codex_tru = {m["month"]: m for m in codex_true.get("monthly") or []}
-    kimi_rep = {m["month"]: m for m in agents_raw["kimi"].get("monthly") or []}
-    kimi_tru = {m["month"]: m for m in kimi_true["monthly"]}
-
-    def rep_total(rep):
-        return rep.get("totalTokens") or sum(rep.get(c, 0) for c in COMPONENTS)
-
-    if rep_total(agents_raw["codex"].get("totals") or {}) > 0 and rep_total(codex_true.get("totals") or {}) <= 0:
-        raise RuntimeError("codex true counter is empty while ccusage reported data")
-    if rep_total(agents_raw["kimi"].get("totals") or {}) > 0 and rep_total(kimi_true.get("totals") or {}) <= 0:
-        raise RuntimeError("kimi true counter is empty while ccusage reported data")
-
-    monthly = []
-    for m in unified["monthly"]:
-        m = dict(m)
-        month = m["period"]
-
-        # ccusage's Codex adapter sums repeated cumulative token_count events.
-        # Replace that slice before adding side sources or the frozen baseline.
-        crep = codex_rep.get(month)
-        if crep:
-            replace_agent_month(
-                m,
-                crep,
-                codex_tru.get(month, {"models": {}}),
-                reported_model_predicate=lambda name: "codex" in name,
-            )
-
-        # Correct kimi (ccusage reads user-history, missing token metadata).
-        krep = kimi_rep.get(month)
-        ktru = kimi_tru.get(month)
-        if krep and rep_total(krep):
-            replace_agent_month(m, krep, infer_single_reported_model(krep, ktru or {"models": {}}))
-
-        # Rebuild the month's cost from the (possibly corrected) model rows.
-        breakdowns = []
-        total_cost = 0.0
-        for b in m.get("modelBreakdowns", []):
-            total_cost += b.get("cost", 0)
-            breakdowns.append(dict(b))
-        m["modelBreakdowns"] = breakdowns
-        m["totalCost"] = total_cost
-        floor_total_tokens(m)
-        monthly.append(m)
+    if unified.get("correctedBySource"):
+        monthly = unified["monthly"]
+    else:
+        monthly = corrected_months(unified, agents_raw, codex_true, kimi_true)
 
     # Merge a token-accounted side source (cursor dashboard, grok logs) into the
     # unified monthly series — each contributes its own components + model rows.

@@ -16,6 +16,64 @@ last successfully rendered cards stay in place.
 | **launchd interval** | every 15 minutes on this Mac | Runs the collector, which can skip a push when little has changed |
 | **Freshness guard** | inside `readme.yml` | Opens a GitHub issue if `tokens.json` goes >8h stale |
 
+## Checking price changes
+
+The collector keeps the scanner's positive quotes. For usage without a
+quote, it checks the model rate in `model_pricing.py` first, then the family
+estimate. Token counts are independent of the rates. List value estimates
+what the usage would cost at API rates and can change after a scanner update.
+
+Before replacing the ledger, the collector warns when a model first uses a
+family estimate or has usage with no known price. It also compares each model
+and month with the previous ledger. A change over half a cent triggers a
+warning if the token counts are identical, or if the estimate fell while
+every token category held steady or grew. A separate check catches drops
+in all-time value while the total token count holds steady or grows, even
+if model names changed.
+
+By default warnings go to stderr and collection continues. Set
+`TOKENSTATS_STRICT_PRICING=1` to keep the existing ledger on any warning.
+Use `TOKENSTATS_AUDIT_DIR` outside the checkout to retain the candidate for
+review without publishing. To compare two files offline, run
+
+```bash
+python3 scripts/check_pricing.py --strict data/tokens.json /path/to/candidate.json
+```
+
+To include gaps that already existed in earlier scans, check one ledger offline.
+
+```bash
+python3 scripts/check_pricing.py --coverage data/tokens.json
+```
+
+This prints aggregate counts without model names. Add `--strict` to exit 1
+if any monthly model row has usage but no recorded cost or known rate.
+Recognized free models are excluded. The count only covers rows with a
+model ID and a list value. It cannot recover missing model splits or isolate
+unpriced tokens mixed into a row that has a positive quote.
+
+For older Antigravity reports, the audit also estimates the portion that
+can now be priced. It uses only exact IDs matched to labels in generator
+and step metadata. It keeps every saved zero visible until a new ledger
+actually includes the estimate. Rebuilds preserve recorded quotes, apply
+rates only to unquoted usage and select the Gemini 3.8 Flash price by UTC
+usage month. The collector corrects each machine before merging its model
+rows. Identical agent counters leave the original unified snapshot intact. If an older scanner already combined sources, the collector
+can only use the aggregate.
+
+A failed local monthly or per-agent scan stops publication even when the
+combined count grew. The collector also rejects blank reports and checks
+that each active native agent returned usage before adding cloud sources.
+It reuses each native Codex and Kimi report for its corrected totals.
+The existing daily carry-forward and optional cloud cache paths are unchanged.
+
+For newly priced subscription rows the audit reports the standard API
+equivalent separately. It uses [Meta's Ember 1.1 rates](https://dev.meta.ai/docs/pricing-rate-limits)
+and [Grok's Composer 2.5 Fast rates](https://docs.grok.com/build/agents-window/models/cursor-composer-2-5).
+[OpenCode lists Big Pickle as free](https://opencode.ai/docs/console/models).
+[Meta lists Wonder Full](https://dev.meta.ai/products/meta-model-api) without
+a per-token rate, so it stays unpriced.
+
 ## One-time setup on the Mac
 
 ```bash

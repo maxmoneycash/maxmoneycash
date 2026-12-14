@@ -74,6 +74,8 @@ log() { echo "[$(date -u +%H:%M:%S)] $*"; }
 #   TOKENSTATS_STRICT_SCANS=1      abort before building if any scan failed or
 #                                  timed out (a partial scan must never be
 #                                  frozen into a baseline; make_purge_baseline.py)
+#   TOKENSTATS_STRICT_PRICING=1    stop on new unpriced models, family estimates
+#                                  or repricing of existing monthly usage
 #   TOKENSTATS_PURGE_BASELINE=none build without data/local-purge-baseline.json
 #   TOKENSTATS_SCAN_TIMEOUT=<sec>  per-scan deadline (default 900)
 AUDIT_DIR="${TOKENSTATS_AUDIT_DIR:-}"
@@ -179,6 +181,10 @@ run_scan() {
   shift 3
   $SCAN_TIMEOUT "$@" > "$out" 2>>"$SCAN_LOG" || rc=$?
   took=$((SECONDS - started))
+  if [ "$rc" -eq 0 ] && [ ! -s "$out" ]; then
+    log "WARNING: $name produced no report"
+    rc=1
+  fi
   if [ "$rc" -eq 0 ]; then
     echo "$name ok ${took}s" >> "$SCAN_TIMES"
     return 0
@@ -241,10 +247,10 @@ log "collecting local true counters…"
 # legacy parsers stay for the ccusage fallback path.
 EMPTY_TRUE='{"totals":{},"monthly":[]}'
 if [ "$COUNTER_IS_TURBOTOKENS" = "1" ]; then
-  run_scan codex-true "$LOCAL/codex-true.json" "$EMPTY_TRUE" \
-    $CCUSAGE codex monthly --json --offline --breakdown &
-  run_scan kimi-true "$LOCAL/kimi-true.json" "$EMPTY_TRUE" \
-    $CCUSAGE kimi monthly --json --offline --breakdown &
+  # Native agent scans already have the corrected counters. A second
+  # read can observe a different set of turns while the agent is active.
+  cp "$LOCAL/agent-codex.json" "$LOCAL/codex-true.json"
+  cp "$LOCAL/agent-kimi.json" "$LOCAL/kimi-true.json"
 else
   run_scan codex-true "$LOCAL/codex-true.json" "$EMPTY_TRUE" \
     python3 "$REPO_DIR/scripts/codex_true_usage.py" &
@@ -300,6 +306,14 @@ if [ -s "$SCAN_FAILURES" ] && [ "$STRICT_SCANS" = "1" ]; then
   log "ERROR: strict scans: $(tr '\n' ' ' < "$SCAN_FAILURES")— not building"
   [ -n "$AUDIT_DIR" ] && cp "$SCAN_FAILURES" "$AUDIT_DIR/scan-failures.txt"
   exit 3
+fi
+
+# Compare only local native reports, before optional cloud usage can mask a gap.
+if [ "$COUNTER_IS_TURBOTOKENS" = "1" ] && ! grep -q '^agent-' "$SCAN_FAILURES"; then
+  if ! python3 "$REPO_DIR/scripts/validate_monthly_scope.py" "$LOCAL/monthly.json" $COUNTED_AGENTS; then
+    log "ERROR: incomplete monthly scan; keeping previous tokens.json"
+    exit 3
+  fi
 fi
 
 # --- collect from the cloud agent-host. Best-effort: if the box is offline or
@@ -359,6 +373,14 @@ if [ -n "$AUDIT_DIR" ]; then
   cp "$SCAN_TIMES" "$AUDIT_DIR/scan-times.txt"
 fi
 
+# Check before replacing the published ledger. Preserve the candidate for
+# review in audit mode even if strict pricing rejects it.
+if [ "${TOKENSTATS_STRICT_PRICING:-0}" = 1 ]; then
+  python3 "$REPO_DIR/scripts/check_pricing.py" --strict data/tokens.json "$TMP/tokens.out"
+else
+  python3 "$REPO_DIR/scripts/check_pricing.py" data/tokens.json "$TMP/tokens.out"
+fi
+
 # --- safety: all-time totals normally only grow; a drop = a collection glitch.
 #     The one exception is the first audited Codex cumulative-delta correction,
 #     which intentionally removes duplicated token_count events. ---
@@ -378,6 +400,12 @@ fi
 AGENT_DROPS=$(python3 "$REPO_DIR/scripts/agent_drops.py" data/tokens.json "$TMP/tokens.out")
 if [ -n "$AGENT_DROPS" ] && ! { [ "$OLD_CODEX_CORRECTED" = 0 ] && [ "$NEW_CODEX_CORRECTED" = 1 ] && [ "$OLD_SOURCES" = "$NEW_SOURCES" ]; }; then
   log "ERROR: agent total dropped ($AGENT_DROPS) — scan glitch, keeping previous tokens.json"; exit 1
+fi
+# Other sources can grow enough to hide a failed monthly scan. An empty
+# fallback must not establish a new baseline, even for a first-time agent.
+if grep -qE '^(monthly |agent-|codex-true |kimi-true )' "$SCAN_FAILURES"; then
+  log "ERROR: incomplete monthly scan — keeping previous tokens.json"
+  exit 1
 fi
 if [ "$NEW" -lt "$OLD" ]; then
   log "audited correction: removing $((OLD - NEW)) duplicated Codex tokens"

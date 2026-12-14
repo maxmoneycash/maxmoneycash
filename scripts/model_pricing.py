@@ -1,12 +1,10 @@
 """Published model prices with legacy family estimates for unlisted models.
 
-Faithful port of commit-markets/web/src/lib/modelPricing.ts so the README
-pipeline and commits.sh compute the same list-price equivalent. Keep these
-rates aligned with that table and the Mac's UsageCostEstimator.swift.
+Keep these rates aligned with commit-markets/web/src/lib/modelPricing.ts,
+the Mac's UsageCostEstimator.swift and the bundled Turbo Tokens scanner.
 
 Two different numbers, deliberately kept apart:
-  * cost      — what the provider actually reported. Subscription plans
-                (Codex, Kimi, Grok, Hermes) report 0.
+  * cost      — what the scanner reported, which may itself be an estimate.
   * listValue — cost, plus a reference quote for the rows that reported 0.
                 What the same tokens would have cost at published API rates.
 """
@@ -36,8 +34,25 @@ REFERENCE = {
 # Standard API rates verified 2026-10-27; short-TTL cache writes.
 # https://platform.claude.com/docs/en/about-claude/pricing
 # https://developers.openai.com/api/docs/pricing
-# Keep UsageCostEstimator.swift and web/modelPricing.ts aligned.
+# Fable 5.2, Astra 6.2/6.3 and Sol 6.2 use the standard per-token rates
+# from Turbo Tokens v1.3.0's LiteLLM input, converted to USD per million.
+# https://github.com/BerriAI/litellm/blob/04f1b9478b7c52c3eb44930ea54b8b4d72d74a9f/model_prices_and_context_window.json
 MODEL_REFERENCE = {
+    # Turbo Tokens, turbotokens-core/src/pricing.rs. Flash switches at
+    # 2027-01-01 UTC. Use the usage period, never the time of a rescan.
+    "gemini-3.8-flash": (0.75, 3.75, 0.075, 0.75),
+    "gemini-4-argon": (4, 20, 0.2, 5),
+    "gemini-4-carbon": (4, 20, 0.2, 5),
+    "gemini-4-hydrogen": (1.5, 7.5, 0.075, 1.875),
+    "gemini-4-neon": (3, 15, 0.15, 3.75),
+    # Standard list equivalents for subscription usage. The pinned scanner
+    # reports zero for Ember 1.1. No separate cache-write rate is published.
+    # https://dev.meta.ai/docs/pricing-rate-limits
+    "muse-ember-1.1": (0.07, 0.35, 0.002, 0.07),
+    # https://docs.grok.com/build/agents-window/models/cursor-composer-2-5
+    "grok-composer-2.5-fast": (3, 15, 0.5, 3),
+    # https://opencode.ai/docs/console/models
+    "big-pickle": (0, 0, 0, 0),
     "claude-opus-5-5-fast": (8, 40, 0.4, 10),
     "claude-opus-5-5": (4, 20, 0.2, 5),
     "claude-opus-5-fast": (10, 50, 1, 12.5),
@@ -47,6 +62,7 @@ MODEL_REFERENCE = {
     "claude-opus-4-7": (5, 25, 0.5, 6.25),
     "claude-opus-4-6": (5, 25, 0.5, 6.25),
     "claude-opus-4-5": (5, 25, 0.5, 6.25),
+    "claude-fable-5-2": (8, 40, 0.2, 10),
     "claude-fable-5-1": (10, 50, 0.25, 12.5),
     "claude-fable-5": (10, 50, 1, 12.5),
     "claude-sonnet-5-5": (2, 10, 0.1, 2.5),
@@ -54,6 +70,9 @@ MODEL_REFERENCE = {
     "claude-haiku-4-5": (1, 5, 0.1, 1.25),
     # Short-context reference; the ledger preserves quoted long-prompt costs.
     "claude-haiku-5-5": (0.1, 0.5, 0.01, 0.125),
+    "gpt-6.3-astra": (8, 40, 0.4, 10),
+    "gpt-6.2-astra": (8, 40, 0.4, 10),
+    "gpt-6.2-sol": (2, 10, 0.1, 2.5),
     "gpt-6-astra": (10, 50, 1, 12.5),
     "gpt-6-sol": (2, 10, 0.2, 2.5),
     "gpt-6.1-sol": (2, 10, 0.1, 2.5),
@@ -70,12 +89,33 @@ MODEL_PATTERN = re.compile(
 )
 
 
-def reference_price(raw):
-    """Prefer a published model rate; keep legacy estimates for unlisted ids."""
-    family = family_of(raw)
-    if family == "free":
-        return REFERENCE[family]
+# Antigravity's generator and step metadata pair numeric IDs with labels.
+# Older counters emitted model_placeholder_mN for numeric ID 1000 + N.
+# Keep the original key in the ledger. Resolve only for pricing.
+ANTIGRAVITY_PRICES = {
+    "model_placeholder_m318": "gemini-3.8-flash",
+    "model_placeholder_m402": "claude-opus-5-5",
+    "model_placeholder_m417": "gemini-4-argon",
+    "model_placeholder_m427": "gemini-4-carbon",
+    "model_placeholder_m525": "gemini-4-hydrogen",
+    "model_placeholder_m530": "gemini-4-hydrogen",
+    "model_placeholder_m531": "gemini-4-hydrogen",
+    "model_placeholder_m532": "gemini-4-neon",
+    "model_placeholder_m533": "gemini-4-neon",
+    "model_placeholder_m534": "gemini-4-neon",
+    "model_placeholder_m535": "gemini-4-neon",
+}
+
+
+def model_price(raw, period=None):
+    """Return the model-specific rate, if available."""
     if isinstance(raw, str):
+        key = raw.strip().lower()
+        key = ANTIGRAVITY_PRICES.get(key, key)
+        if key == "gemini-3.8-flash" and period and period >= "2027-01":
+            return (1.5, 7.5, 0.15, 1.5)
+        if key in MODEL_REFERENCE:
+            return MODEL_REFERENCE[key]
         normalized = re.sub(r"claude-(\d+(?:[.-]\d+)?)-(opus|sonnet|haiku)",
                             r"claude-\2-\1", raw.lower())
         match = MODEL_PATTERN.search(normalized)
@@ -85,7 +125,15 @@ def reference_price(raw):
                 name = name.replace(".", "-")
             if name in MODEL_REFERENCE:
                 return MODEL_REFERENCE[name]
-    return REFERENCE.get(family)
+    return None
+
+
+def reference_price(raw, period=None):
+    """Prefer a published model rate; keep legacy estimates for unlisted ids."""
+    family = family_of(raw)
+    if family == "free":
+        return REFERENCE[family]
+    return model_price(raw, period) or REFERENCE.get(family)
 
 
 def family_of(raw):
@@ -145,9 +193,9 @@ def family_of(raw):
     return "unknown"
 
 
-def reference_cost(name, row):
+def reference_cost(name, row, period=None):
     """List price for one model row. 0 when the family has no published quote."""
-    price = reference_price(name)
+    price = reference_price(name, period)
     if not price:
         return 0.0
     return (
@@ -158,7 +206,7 @@ def reference_cost(name, row):
     ) / 1_000_000
 
 
-def list_value(name, row):
+def list_value(name, row, period=None):
     """Reported cost when the provider quoted one, else the reference estimate.
 
     Mirrors estimatedListValue() in web/src/lib/usageValue.ts: priced rows are
@@ -167,4 +215,4 @@ def list_value(name, row):
     reported = row.get("cost", 0) or 0
     if reported > 0:
         return float(reported)
-    return reference_cost(name, row)
+    return reference_cost(name, row, period)

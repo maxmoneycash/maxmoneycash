@@ -1,9 +1,148 @@
+import json
+import pathlib
+import subprocess
+import sys
+import tempfile
 import unittest
 
+from check_pricing import changes
 from model_pricing import reference_cost, reference_price, list_value
 
 
 class ModelPricingTests(unittest.TestCase):
+    def test_antigravity_prices_only_exact_ids_and_uses_the_usage_month(self):
+        sample = {"inputTokens": 1000, "outputTokens": 200, "cacheCreationTokens": 100,
+                  "cacheReadTokens": 100000}
+        for ids, expected in [
+            ([318], 0.009075), ([402, 417, 427], 0.0285),
+            ([525, 530, 531], 0.0106875), ([532, 533, 534, 535], 0.021375),
+        ]:
+            for model in ids:
+                name = f"MODEL_PLACEHOLDER_M{model}"
+                with self.subTest(name=name):
+                    self.assertAlmostEqual(list_value(name, sample, "2026-12"), expected)
+                    self.assertEqual(list_value(name, {**sample, "cost": 5}, "2026-12"), 5)
+        self.assertAlmostEqual(list_value("model_placeholder_m318", sample, "2027-01"), 0.01815)
+        self.assertEqual(list_value("model_placeholder_m5321", sample), 0)
+        self.assertEqual(list_value("model_placeholder_m536", sample), 0)
+        self.assertEqual(list_value("muse-wonder-full-1.0", sample), 0)
+
+    def test_offline_coverage_counts_only_unpriced_rows_and_keeps_model_names_private(self):
+        def model(name, tokens, value=0):
+            return {"modelName": name, "cacheReadTokens": tokens, "listValue": value, "cost": value}
+
+        months = [
+            {"period": "2026-10", "modelBreakdowns": [
+                model("private-model", 500), model("model_placeholder_m1", 1000),
+                model("free-auto", 100), model("idle", 0),
+            ]},
+            {"period": "2026-11", "modelBreakdowns": [
+                model("private-model", 5), model("model_placeholder_m1", 600, 1),
+            ]},
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger = pathlib.Path(tmp) / "ledger.json"
+            original = json.dumps({"monthly": months})
+            ledger.write_text(original)
+            command = [sys.executable, str(pathlib.Path(__file__).with_name("check_pricing.py")),
+                       "--coverage", str(ledger)]
+            report = subprocess.run(command, capture_output=True, text=True)
+            self.assertEqual(report.returncode, 0, report.stderr)
+            self.assertIn("1,505 tokens", report.stdout)
+            self.assertIn("2 model IDs", report.stdout)
+            self.assertIn("1,000 tokens", report.stdout)
+            self.assertNotIn("private-model", report.stdout + report.stderr)
+            strict = subprocess.run(command + ["--strict"], capture_output=True, text=True)
+            self.assertEqual(strict.returncode, 1)
+            self.assertEqual(strict.stdout, report.stdout)
+            self.assertEqual(ledger.read_text(), original)
+            ledger.write_text(json.dumps({"monthly": [{"period": "2026-12", "modelBreakdowns": [
+                model("model_placeholder_m532", 1_000_000), model("big-pickle", 50),
+            ]}]}))
+            estimate = subprocess.run(command + ["--strict"], capture_output=True, text=True)
+            self.assertEqual(estimate.returncode, 1)
+            self.assertIn("1,000,000 tokens across 1 model ID", estimate.stdout)
+            self.assertIn("cover 1,000,000 tokens", estimate.stdout)
+            self.assertIn("$0.15", estimate.stdout)
+            self.assertNotIn("m532", estimate.stdout)
+            ledger.write_text(json.dumps({"monthly": [{"period": "2026-12", "modelBreakdowns": [
+                model("free-auto", 100), model("private-model", 200, 1),
+            ]}]}))
+            self.assertEqual(subprocess.run(command + ["--strict"], capture_output=True).returncode, 0)
+
+    def test_exact_list_rates_do_not_leak_to_subscription_or_fast_variants(self):
+        sample = {"inputTokens": 1_000_000, "outputTokens": 1_000_000, "cacheReadTokens": 1_000_000}
+        self.assertAlmostEqual(list_value("muse-ember-1.1", sample), 0.422)
+        self.assertAlmostEqual(list_value("grok-composer-2.5-fast", sample), 18.5)
+        self.assertEqual(list_value("grok-composer-2.5", sample), 0)
+        self.assertEqual(list_value("big-pickle", sample), 0)
+        self.assertEqual(list_value("muse-wonder-full-1.0", sample), 0)
+        self.assertEqual(list_value("muse-ember-1.1", {**sample, "cost": 2}), 2)
+
+    def test_total_drop_is_visible_even_without_matching_model_names(self):
+        old = {"totals": {"totalTokens": 100, "listValueUsd": 5}}
+        new = {"totals": {"totalTokens": 110, "listValueUsd": 4}}
+        self.assertIn("All-time list value fell from $5.00 to $4.00", next(changes(old, new)))
+        self.assertEqual(list(changes(new, old)), [])
+
+    def test_warn_on_repricing_and_new_family_estimates_even_when_totals_increase(self):
+        def ledger(name, reads, value, cost):
+            model = {"modelName": name, "cacheReadTokens": reads, "listValue": value, "cost": cost}
+            return {"monthly": [{"period": "2026-10", "modelBreakdowns": [model]}]}
+
+        old = ledger("claude-opus-5-5", 1_000_000, 1.5, 0)
+        for reads in (1_000_000, 1_100_000):
+            new = ledger("claude-opus-5-5", reads, 0.2, 0.2)
+            self.assertIn("$1.50 to $0.20", next(changes(old, new)))
+        self.assertEqual(list(changes(old, ledger("claude-opus-5-5", 1_100_000, 1.6, 1.6))), [])
+        self.assertEqual(list(changes(old, ledger("claude-opus-5-5", 1_000_000, 1.500001, 1.5))), [])
+        self.assertIn("$1.50 to $3.00", next(changes(old, ledger("claude-opus-5-5", 1_000_000, 3, 3))))
+        future = ledger("claude-opus-99-9", 1_000_000, 1.5, 0)
+        self.assertIn("no model-specific rate", next(changes(old, future)))
+        self.assertEqual(list(changes(future, future)), [])
+        self.assertEqual(list(changes({}, ledger("claude-fable-5-2", 1_000_000, 0.2, 0))), [])
+        self.assertEqual(list(changes({}, ledger("private", 1_000_000, 0.5, 0.5))), [])
+        missing = ledger("private", 1_000_000, 0, 0)
+        self.assertIn("no recorded or reference price", next(changes({}, missing)))
+        self.assertEqual(list(changes(missing, missing)), [])
+        self.assertEqual(list(changes({}, ledger("private-free", 1_000_000, 0, 0))), [])
+        self.assertEqual(list(changes({}, ledger("private", 0, 0, 0))), [])
+
+    def test_legacy_months_without_estimates_are_skipped(self):
+        old = {"monthly": [{"period": "2026-10", "modelBreakdowns": [
+            {"model": "claude-fable-5-2", "cost": None, "listValue": 1.0},
+            {"modelName": "legacy"}, {"listValue": None},
+        ]}]}
+        self.assertEqual(list(changes(old, old)), [])
+
+    def test_unquoted_rows_match_the_offline_scanner_on_cached_usage(self):
+        # Standard tier, same four counters as the Turbo Tokens release fixture.
+        sample = {"inputTokens": 1_000, "outputTokens": 200, "cacheCreationTokens": 100,
+                  "cacheReadTokens": 100_000, "cost": 0.0}
+        for name, expected in [
+            ("claude-opus-5-5", 0.0285),
+            ("claude-fable-5-2", 0.037),
+            ("anthropic/claude-fable-5.2", 0.037),
+            ("claude-fable-5-2-thinking-high", 0.037),
+            ("gpt-6.2-astra", 0.057),
+            ("gpt-6.3-astra", 0.057),
+            ("gpt-6.3-astra-2026-12-12", 0.057),
+            ("gpt-6.2-sol", 0.01425),
+        ]:
+            with self.subTest(name=name):
+                self.assertAlmostEqual(list_value(name, sample), expected)
+                self.assertEqual(list_value(name, {**sample, "cost": 3.21}), 3.21)
+
+    def test_half_cent_boundary_is_stable_across_prices(self):
+        def ledger(value):
+            return {"totals": {"listValueUsd": value, "totalTokens": 1},
+                    "monthly": [{"period": "2026-12", "modelBreakdowns": [
+                        {"modelName": "gpt-6.3-astra", "inputTokens": 1, "listValue": value, "cost": value},
+                    ]}]}
+        for a, b in ((1, 0.995), (10, 10.005), (128, 127.995)):
+            self.assertEqual(list(changes(ledger(a), ledger(b))), [])
+        self.assertEqual(len(list(changes(ledger(1), ledger(0.99499)))), 2)
+
     def test_published_generations(self):
         for name, rates in [
             ("claude-opus-5-5", (4, 20, 0.2, 5)),
