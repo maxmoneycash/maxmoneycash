@@ -13,7 +13,8 @@ import json
 import pathlib
 import sys
 
-from build_tokens_json import UNIFIED_AGENTS, aggregate_breakdowns, corrected_months
+from build_tokens_json import UNIFIED_AGENTS, aggregate_breakdowns
+from build_tokens_json import corrected_months
 from token_accounting import COMPONENTS, floor_total_tokens
 
 
