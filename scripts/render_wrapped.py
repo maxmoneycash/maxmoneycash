@@ -8,6 +8,7 @@ from common import (
     compact,
     esc,
     money,
+    share_label,
     shown_value,
     write_svg,
 )
@@ -70,24 +71,29 @@ def render(gh, tokens):
         parts.append(
             f'<rect x="{x:.1f}" y="{bar_y}" width="{max(w - 2, 1):.1f}" height="{bar_h}" rx="4" fill="{color}"/>'
         )
-        if w > 88:
+        bar_label = f"{AGENT_LABELS[name]} {compact(v)}"
+        if w > max(88, 16 + 7 * len(bar_label)):
             parts.append(
                 f'<text x="{x + 8:.1f}" y="{bar_y + 20}" font-size="11" font-weight="700" '
-                f'fill="#070b10">{AGENT_LABELS[name]} {compact(v)}</text>'
+                f'fill="#070b10">{bar_label}</text>'
             )
         x += w
-    legend_x = bar_x
+    legend_x, legend_y = bar_x, bar_y + 56
     for name, a in order:
         v = a["totals"].get("totalTokens") or 0
         if not v:
             continue
         color = AGENT_COLORS.get(name, CURSOR_COLOR)
-        label = f"{AGENT_LABELS[name]} {100 * v / grand:.0f}%"
+        label = f"{AGENT_LABELS[name]} {share_label(v, grand)}"
+        width = 16 + len(label) * 7
+        if legend_x + width > bar_x + bar_w:
+            legend_x = bar_x
+            legend_y += 20
         parts.append(
-            f'<circle cx="{legend_x + 5}" cy="{bar_y + 52}" r="5" fill="{color}"/>'
-            f'<text x="{legend_x + 16}" y="{bar_y + 56}" font-size="11" fill="{t["fg"]}">{label}</text>'
+            f'<circle cx="{legend_x + 5}" cy="{legend_y - 4}" r="5" fill="{color}"/>'
+            f'<text x="{legend_x + 16}" y="{legend_y}" font-size="11" fill="{t["fg"]}">{esc(label)}</text>'
         )
-        legend_x += 16 + len(label) * 7 + 26
+        legend_x += width + 26
 
     # stat columns
     stats = [

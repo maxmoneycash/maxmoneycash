@@ -30,6 +30,8 @@ from model_pricing import reference_cost
 from token_accounting import COMPONENTS, floor_total_tokens
 
 
+# These readers already provide an agent breakdown in the unified monthly scan.
+UNIFIED_AGENTS = ("openrouter", "grokbot", "t3code")
 PLACEHOLDER_MODELS = {"auto", "default", "unknown"}
 MODEL_ALIASES = {
     "gpt-5-3-codex": "gpt-5.3-codex",
@@ -312,6 +314,9 @@ def main():
         a: load(d, f"agent-{a}.json")
         for a in ("claude", "codex", "droid", "kimi", "opencode")
     }
+    for name in UNIFIED_AGENTS:
+        if name in unified.get("agentReports", {}):
+            agents_raw[name] = unified["agentReports"][name]
     # Muse is scanned only when the counter supports it (turbotokens 1.1.6+).
     try:
         agents_raw["muse"] = load(d, "agent-muse.json")

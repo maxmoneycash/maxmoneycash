@@ -13,7 +13,7 @@ import json
 import pathlib
 import sys
 
-from build_tokens_json import corrected_months
+from build_tokens_json import UNIFIED_AGENTS, aggregate_breakdowns, corrected_months
 from token_accounting import COMPONENTS, floor_total_tokens
 
 
@@ -182,6 +182,23 @@ def merge_agent(sources):
     return {"monthly": monthly, "totals": totals}
 
 
+def unified_agent_reports(monthly_sources):
+    """Project the scanner's named rows without adding usage to the grand total."""
+    months = {}
+    for source in monthly_sources:
+        for month in source.get("monthly", []):
+            for row in month.get("agents") or []:
+                if not isinstance(row, dict) or row.get("agent") not in UNIFIED_AGENTS:
+                    continue
+                # Share only the same counters as a standalone agent report.
+                models = {m["modelName"]: m for m in aggregate_breakdowns(row.get("modelBreakdowns"))}
+                counts = {k: row[k] for k in COMPONENTS + ["totalTokens", "totalCost"]}
+                months.setdefault(row["agent"], []).append({
+                    "month": month["period"], **counts, "models": models,
+                })
+    return {name: merge_agent([{"monthly": rows}]) for name, rows in months.items()}
+
+
 def merge_true(sources):
     """Merge codex-true / kimi-true / grok-true / cursor sources by month."""
     by_month = {}
@@ -273,6 +290,11 @@ def main():
                 optional_scan(directory, "kimi-true.json"),
             )
     merged = merge_monthly(monthly_sources)
+    # Only local scans have been checked by validate_monthly_scope.py.
+    local = [report for label, report in zip(labels, monthly_sources) if label == "local"]
+    reports = unified_agent_reports(local)
+    if reports:
+        merged["agentReports"] = reports
     if len(src_dirs) > 1:
         merged["correctedBySource"] = True
     (out_dir / "monthly.json").write_text(json.dumps(merged))

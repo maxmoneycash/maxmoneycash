@@ -21,13 +21,6 @@ REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 # --bun forces the bun runtime for the fallback: /usr/local/bin/node is an
 # x86_64 leftover and the ccusage wrapper otherwise spawns it and looks for the
 # wrong native binary.
-if [ -z "${CCUSAGE:-}" ]; then
-  for candidate in "$HOME/.local/bin/turbotokens" /usr/local/bin/turbotokens /opt/homebrew/bin/turbotokens; do
-    if [ -x "$candidate" ]; then CCUSAGE="$candidate"; break; fi
-  done
-fi
-CCUSAGE="${CCUSAGE:-bunx --bun ccusage@20.0.9}"
-case "$CCUSAGE" in *turbotokens*) COUNTER_IS_TURBOTOKENS=1 ;; *) COUNTER_IS_TURBOTOKENS=0 ;; esac
 export PATH="$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 # launchd does not set TMPDIR, so scanner runs fell back to a different, cold
 # parse cache than interactive shells (turbotokens keeps its cache in TMPDIR).
@@ -198,7 +191,23 @@ run_scan() {
   echo "$name exit=$rc ${took}s" >> "$SCAN_FAILURES"
 }
 
-log "collecting local ccusage…"
+# Pick the reader once so the daily, monthly and per-agent reports agree.
+# The app may already ship a newer counter than an older standalone install.
+if [ -z "${CCUSAGE:-}" ]; then
+  CCUSAGE=$(python3 "$REPO_DIR/scripts/select_counter.py" \
+    "$HOME/.local/bin/turbotokens" /usr/local/bin/turbotokens /opt/homebrew/bin/turbotokens \
+    "/Applications/commits.sh.app/Contents/Resources/turbotokens")
+fi
+CCUSAGE="${CCUSAGE:-bunx --bun ccusage@20.0.9}"
+if [ -f "$CCUSAGE" ]; then
+  COUNTER=("$CCUSAGE")
+else
+  # Preserve the legacy command-with-arguments override without eval.
+  read -r -a COUNTER <<< "$CCUSAGE"
+fi
+case "$CCUSAGE" in *turbotokens*) COUNTER_IS_TURBOTOKENS=1 ;; *) COUNTER_IS_TURBOTOKENS=0 ;; esac
+
+log "collecting local usage…"
 if [ "${GROK_HOME+x}" = x ]; then
   case "$GROK_HOME" in
     *,*) log "ERROR: durable Grok collection requires a single GROK_HOME; keeping previous tokens.json"; exit 3 ;;
@@ -215,25 +224,25 @@ fi
 if [ "$COUNTER_IS_TURBOTOKENS" = "1" ]; then
   mkdir -p "$TMP/grok-excluded"
   run_scan monthly "$LOCAL/monthly.json" '{"monthly":[]}' \
-    env GROK_HOME="$TMP/grok-excluded" $CCUSAGE monthly --json --offline --timezone UTC --by-agent
+    env GROK_HOME="$TMP/grok-excluded" "${COUNTER[@]}" monthly --json --offline --timezone UTC --by-agent
   python3 "$REPO_DIR/scripts/validate_monthly_scope.py" "$LOCAL/monthly.json"
 else
   run_scan monthly "$LOCAL/monthly.json" '{"monthly":[]}' \
-    $CCUSAGE monthly --json --offline --timezone UTC
+    "${COUNTER[@]}" monthly --json --offline --timezone UTC
 fi
 run_scan daily "$LOCAL/daily.json" '{"daily":[]}' \
-  $CCUSAGE daily --json --offline --timezone UTC --since "$(date -u -v-35d +%Y-%m-%d)"
+  "${COUNTER[@]}" daily --json --offline --timezone UTC --since "$(date -u -v-35d +%Y-%m-%d)"
 # Muse (~/.local/share/muse) needs turbotokens 1.1.6+. An older counter has no
 # `muse` command (its `muse --help` still exits 0 with the root help), so ask
 # the root help; scanning without support would log a failure and a strict run
 # would refuse to build.
 COUNTED_AGENTS="claude codex droid kimi opencode"
-if [ "$COUNTER_IS_TURBOTOKENS" = "1" ] && $CCUSAGE --help 2>/dev/null | grep -qE '^[[:space:]]+muse[[:space:]]'; then
+if [ "$COUNTER_IS_TURBOTOKENS" = "1" ] && "${COUNTER[@]}" --help 2>/dev/null | grep -qE '^[[:space:]]+muse[[:space:]]'; then
   COUNTED_AGENTS="$COUNTED_AGENTS muse"
 fi
 for agent in $COUNTED_AGENTS; do
   run_scan "agent-$agent" "$LOCAL/agent-$agent.json" '{"monthly":[],"totals":{}}' \
-    $CCUSAGE "$agent" monthly --json --offline --breakdown
+    "${COUNTER[@]}" "$agent" monthly --json --offline --breakdown
 done
 
 log "collecting local true counters…"
