@@ -1855,7 +1855,35 @@ class TokenPipelineTests(unittest.TestCase):
             self.assertEqual(new["agents"]["grokbot"]["totals"]["totalCost"], 0.05)
             self.assertNotIn("should-never-be-copied", json.dumps(new))
             old["totals"]["totalTokens"] = new["totals"]["totalTokens"] + 1
-            self.assertIn("openrouter 12000->0", agent_drops.drops(new, old))
+            losses = agent_drops.drops(new, old)
+            self.assertIn("openrouter 12000->0", losses)
+            self.assertIn("grokbot 2026-10 recorded cost 0.05->0", losses)
+
+    def test_nested_model_totals_must_match_the_agent_before_projection(self):
+        row = {"agent": "openrouter", "inputTokens": 10, "outputTokens": 0,
+               "cacheReadTokens": 0, "cacheCreationTokens": 0, "totalTokens": 10, "totalCost": 0.1}
+        model = {key: row[key] for key in COMPONENT_KEYS}
+        model.update(modelName="sample/main", cost=0.1)
+        source = {"monthly": [{"period": "2026-10", "agents": [row]}]}
+        for change in ({"inputTokens": 500000}, {"cost": 1000}, {"outputTokens": -10}):
+            row["modelBreakdowns"] = [{**model, **change}]
+            with self.assertRaises(ValueError):
+                merge.unified_agent_reports([source])
+        row["modelBreakdowns"] = [model]
+        report = merge.unified_agent_reports([source])["openrouter"]
+        self.assertEqual(report["monthly"][0]["models"]["sample/main"]["totalTokens"], 10)
+
+    def test_recorded_charges_cannot_disappear_behind_a_busier_month(self):
+        def ledger(first, second):
+            return {"agents": {name: {"monthly": [{"month": "2026-09", "totalCost": first},
+                                                  {"month": "2026-10", "totalCost": second}]}
+                               for name in ("openrouter", "grokbot", "t3code", "claude")}}
+        before = ledger(0.05, 0)
+        self.assertEqual(agent_drops.drops(before, ledger(0.05 - 1e-16, 1)), [])
+        self.assertEqual(agent_drops.drops(before, ledger(0.01, 20)), [
+            "openrouter 2026-09 recorded cost 0.05->0.01",
+            "grokbot 2026-09 recorded cost 0.05->0.01",
+        ])
 
     def test_collector_uses_the_newest_installed_reader_for_every_native_scan(self):
         with tempfile.TemporaryDirectory() as tmp:

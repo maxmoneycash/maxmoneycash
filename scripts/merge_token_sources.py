@@ -16,6 +16,7 @@ import sys
 from build_tokens_json import UNIFIED_AGENTS, aggregate_breakdowns
 from build_tokens_json import corrected_months
 from token_accounting import COMPONENTS, floor_total_tokens
+from validate_monthly_scope import validate_models
 
 
 AGENTS = ["claude", "codex", "droid", "kimi", "opencode", "muse"]  # muse: turbotokens 1.1.6+
@@ -192,6 +193,8 @@ def unified_agent_reports(monthly_sources):
                 if not isinstance(row, dict) or row.get("agent") not in UNIFIED_AGENTS:
                     continue
                 # Share only the same counters as a standalone agent report.
+                if "modelBreakdowns" in row:
+                    validate_models(row)
                 models = {m["modelName"]: m for m in aggregate_breakdowns(row.get("modelBreakdowns"))}
                 counts = {k: row[k] for k in COMPONENTS + ["totalTokens", "totalCost"]}
                 months.setdefault(row["agent"], []).append({

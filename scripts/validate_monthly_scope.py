@@ -9,11 +9,26 @@ from token_accounting import COMPONENTS
 COUNTS = COMPONENTS + ["totalTokens"]
 
 
-def validate(report):
-    def require(ok, message):
-        if not ok:
-            raise ValueError("Unsafe monthly scanner scope: " + message)
+def require(ok, message):
+    if not ok:
+        raise ValueError("Unsafe monthly scanner scope: " + message)
 
+
+def validate_models(row):
+    models = row.get("modelBreakdowns")
+    require(isinstance(models, list), "missing model breakdown")
+    for model in models:
+        require(isinstance(model, dict) and isinstance(model.get("modelName"), str) and model["modelName"],
+                "invalid model")
+        require(all(type(model.get(k)) is int and model[k] >= 0 for k in COMPONENTS), "invalid model counters")
+        cost = model.get("cost")
+        require(type(cost) in (int, float) and math.isfinite(cost) and cost >= 0, "invalid model cost")
+    require(all(sum(m[k] for m in models) == row[k] for k in COMPONENTS), "model counters disagree")
+    require(math.isclose(sum(m["cost"] for m in models), row["totalCost"],
+                         rel_tol=1e-9, abs_tol=1e-8), "model costs disagree")
+
+
+def validate(report):
     def counts(row):
         require(isinstance(row, dict) and all(type(row.get(k)) is int and row[k] >= 0 for k in COUNTS),
                 "invalid counters")
@@ -50,17 +65,7 @@ def validate(report):
         require(isinstance(metadata, dict) and isinstance(metadata.get("agents"), list), "missing source names")
         require(sorted(metadata["agents"]) == sorted(names), "source names disagree")
         conserved(month, agents)
-        models = month.get("modelBreakdowns")
-        require(isinstance(models, list), "missing model breakdown")
-        for model in models:
-            require(isinstance(model, dict) and isinstance(model.get("modelName"), str) and model["modelName"],
-                    "invalid model")
-            require(all(type(model.get(k)) is int and model[k] >= 0 for k in COMPONENTS), "invalid model counters")
-            cost = model.get("cost")
-            require(type(cost) in (int, float) and math.isfinite(cost) and cost >= 0, "invalid model cost")
-        require(all(sum(m[k] for m in models) == month[k] for k in COMPONENTS), "model counters disagree")
-        require(math.isclose(sum(m["cost"] for m in models), month["totalCost"],
-                             rel_tol=1e-9, abs_tol=1e-8), "model costs disagree")
+        validate_models(month)
     conserved(report.get("totals"), report["monthly"])
 
 

@@ -29,7 +29,10 @@ fallback still applies when no native executable is installed.
 
 OpenRouter, Grokbot and T3 Code counts come from the same monthly scan
 as the overall total. The receipt labels those rows separately. They
-also take part in the existing check for lost agent history.
+also take part in the existing check for lost agent history. A supplied
+model breakdown must reconcile with its agent. A drop in an OpenRouter or
+Grokbot month's recorded charges stops publication, even when the missing
+receipts contain no tokens.
 
 ## Checking price changes
 
