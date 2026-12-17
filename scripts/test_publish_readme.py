@@ -30,7 +30,8 @@ class PublishReadmeTests(unittest.TestCase):
         for name in ["cachebust_readme.py", "publish_readme.sh"]:
             shutil.copyfile(Path(__file__).with_name(name), self.seed / "scripts" / name)
         (self.seed / "README.md").write_text('<img src="./assets/tokens-row.svg?v=1"/>')
-        (self.seed / "assets/tokens-row.svg").write_text("old render")
+        for card in ("tokens-row.svg", "tokens-stack.svg", "neofetch.svg", "wrapped.svg", "wrapped.png"):
+            (self.seed / "assets" / card).write_text("old render")
         (self.seed / "data/tokens.json").write_text("{}")
         self.git(self.seed, "add", "--", "README.md", "assets", "scripts", "data")
         self.git(self.seed, "commit", "-m", "seed")
@@ -105,6 +106,18 @@ class PublishReadmeTests(unittest.TestCase):
         result = self.publish()
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(self.git(self.remote, "rev-parse", "main"), self.env["GITHUB_SHA"])
+
+    def test_missing_or_empty_asset_cannot_break_downloads(self):
+        path = self.runner / "assets/wrapped.png"
+        path.unlink()
+        for missing in (True, False):
+            with self.subTest(missing=missing):
+                if not missing:
+                    path.touch()
+                result = self.publish()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("assets/wrapped.png", result.stderr)
+                self.assertEqual(self.git(self.remote, "rev-parse", "main"), self.env["GITHUB_SHA"])
 
 
 if __name__ == "__main__":

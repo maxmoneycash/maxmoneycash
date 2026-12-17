@@ -7,6 +7,13 @@ if [[ "${GITHUB_REF:-}" != refs/heads/main || "$(git rev-parse HEAD)" != "${GITH
 fi
 git diff --cached --quiet
 
+for card in assets/{neofetch.svg,tokens-row.svg,tokens-stack.svg,wrapped.svg,wrapped.png}; do
+  if [[ ! -f "$card" || ! -s "$card" || -L "$card" ]]; then
+    echo "Missing or invalid rendered card: $card" >&2
+    exit 1
+  fi
+done
+
 # Publish both commits with one fast-forward. The README must reference an
 # ancestor that remains reachable after the push, even on a shallow checkout.
 git add -- assets/
