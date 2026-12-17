@@ -51,6 +51,10 @@ Reconciliation checks the time again before looking up the credential and
 before sending an adjustment. A comparison that took over 90 seconds or
 crossed a backwards clock change is discarded. The next normal run retries.
 
+Standalone exports can have empty reports for agents that were never used.
+Reconciliation skips those rows, retains explicit zero counts and refuses
+to send a populated report that is missing its token total.
+
 ## Checking price changes
 
 The collector keeps the scanner's positive quotes. For usage without a

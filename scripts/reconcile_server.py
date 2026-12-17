@@ -111,6 +111,17 @@ def model_ratio(tokens, total):
 
 def build_payload(ledger):
     totals = ledger["totals"]
+    by_agent = []
+    for name, agent in ledger.get("agents", {}).items():
+        # A standalone export may have no report at all for optional agents.
+        # Preserve explicit zeros (including tokenless charges), but never
+        # substitute zero when a populated report lost its token total.
+        if agent.get("totals") == {} and agent.get("monthly", []) == []:
+            continue
+        count = (agent.get("totals") or {}).get("totalTokens")
+        if type(count) is not int or count < 0:
+            raise ValueError(f"invalid total for agent {name}")
+        by_agent.append({"name": name, "tokens": count})
     agg = defaultdict(lambda: {"in": 0, "out": 0, "cacheRead": 0, "cacheWrite": 0, "cost": 0.0})
     for month in ledger["monthly"]:
         for row in month.get("modelBreakdowns", []):
@@ -135,14 +146,10 @@ def build_payload(ledger):
             "output_total": totals["outputTokens"],
             "cache_read_total": totals["cacheReadTokens"],
             "cache_write_total": totals["cacheCreationTokens"],
-            "apps_used": len(ledger.get("agents", {})),
+            "apps_used": len(by_agent),
             "models_used": len(agg),
             "by_model": by_model,
-            "by_agent": sorted(
-                ({"name": n, "tokens": a["totals"]["totalTokens"]}
-                 for n, a in ledger.get("agents", {}).items()),
-                key=lambda r: -r["tokens"],
-            ),
+            "by_agent": sorted(by_agent, key=lambda r: -r["tokens"]),
         },
     }
 
@@ -281,7 +288,11 @@ def main(argv=None, now=None, *, clock=utc_now):
         print(f"reconcile: nothing to do ({why})")
         return 0
 
-    payload = build_payload(ledger)
+    try:
+        payload = build_payload(ledger)
+    except (KeyError, TypeError, ValueError, AttributeError) as exc:
+        print(f"reconcile: REFUSED, not posting: invalid ledger ({exc})")
+        return 2
     verb = "raise" if action == "raise" else "lower"
     if dry:
         print(f"reconcile: dry run; WOULD POST a reconcile to {verb} production "

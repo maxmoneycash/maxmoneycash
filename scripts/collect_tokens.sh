@@ -219,7 +219,9 @@ run_scan() {
   fi
   echo "$fallback" > "$out"
   if [ "$rc" -eq 124 ]; then
-    log "WARNING: $name timed out after ${took}s (limit ${SCAN_TIMEOUT_SEC}s); empty fallback"
+    local limit="$SCAN_TIMEOUT_SEC"
+    case "$limit" in *[smhd]) ;; *) limit="${limit}s" ;; esac
+    log "WARNING: $name timed out after ${took}s (limit $limit); empty fallback"
   else
     log "WARNING: $name failed (exit $rc) after ${took}s; empty fallback"
   fi

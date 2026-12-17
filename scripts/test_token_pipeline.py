@@ -1970,6 +1970,28 @@ class TokenPipelineTests(unittest.TestCase):
             self.assertEqual(ledger["totals"]["totalTokens"], 20)
             self.assertIsNotNone(reconcile.stale_reason(ledger, self.NOW + datetime.timedelta(hours=24)))
 
+    def test_standalone_rebuild_can_be_compared_with_only_one_active_agent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = pathlib.Path(tmp)
+            write_scan(directory, {"claude": {"2026-10": {"model": (8, 9, 1, 2)}}}, {})
+            ledger = build_ledger(directory)
+            tokens = reconcile.build_payload(ledger)["tokens"]
+            self.assertEqual(tokens["total"], 20)
+            self.assertEqual(tokens["apps_used"], 1)
+            self.assertEqual(tokens["by_agent"], [{"name": "claude", "tokens": 20}])
+            ledger["agents"]["grokbot"] = {"totals": {"totalTokens": 0, "totalCost": 0.07}}
+            self.assertIn({"name": "grokbot", "tokens": 0}, reconcile.build_payload(ledger)["tokens"]["by_agent"])
+            for invalid in ({}, {"totalTokens": -1}, {"totalTokens": True}):
+                ledger["agents"]["claude"]["totals"] = invalid
+                with self.assertRaisesRegex(ValueError, "invalid total for agent claude"):
+                    reconcile.build_payload(ledger)
+
+    def test_incomplete_reconcile_payload_stops_before_keychain_or_post(self):
+        with patch.object(reconcile, "build_payload", side_effect=ValueError("invalid agent")):
+            code, server, reads, out = self.run_reconcile(2_000_000)
+        self.assertEqual((code, server.posts, reads), (2, [], []), out)
+        self.assertIn("REFUSED", out)
+
     def test_monthly_reader_returning_success_after_deadline_is_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             box = CollectorSandbox(tmp, stale_ledger(total=1_000))
@@ -1988,6 +2010,7 @@ class TokenPipelineTests(unittest.TestCase):
                                      TOKENSTATS_AUDIT_DIR=str(audit))
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn("monthly timed out", result.stdout)
+                    self.assertNotIn("1ss", result.stdout)
                     self.assertFalse((audit / "tokens.json").exists())
                     self.assertEqual(box.digest("tokens.json"), before)
                     self.assertEqual(box.intercepted(), [])
