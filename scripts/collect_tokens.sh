@@ -146,11 +146,19 @@ fi
 # the drift protection down with it, which is exactly when it is needed.
 if [ -n "$AUDIT_DIR" ]; then
   log "audit mode ($AUDIT_DIR): skipping server drift check"
+elif [ "$OFFLINE" = 1 ]; then
+  log "offline mode, skipping server drift check"
 else
   RECONCILE_LOG="$HOME/Library/Logs/tokenstats-reconcile.log"
   python3 "$REPO_DIR/scripts/reconcile_server.py" >> "$RECONCILE_LOG" 2>&1 \
     && log "server drift check ok" \
     || log "WARNING: server drift check refused or failed (see $RECONCILE_LOG)"
+fi
+
+# Recover previously accepted data even if this scan later times out. The
+# normal collector already holds the lock. Audit and offline runs never retry.
+if [ -z "$AUDIT_DIR" ] && [ "$OFFLINE" != "1" ] && [ "${TOKENSTATS_NO_GIT:-0}" != "1" ]; then
+  bash "$REPO_DIR/scripts/publish_tokens.sh" "$REPO_DIR" --lock-held --retry-queued
 fi
 
 # Under $TMPDIR explicitly: macOS mktemp without a template ignores TMPDIR.
@@ -420,8 +428,8 @@ if [ -n "$AUDIT_DIR" ]; then
 fi
 mv "$TMP/tokens.out" data/tokens.json
 
-if [ "${TOKENSTATS_NO_GIT:-0}" = "1" ]; then
-  log "audit mode: rebuilt token artifacts without committing or pushing"
+if [ "${TOKENSTATS_NO_GIT:-0}" = "1" ] || [ "$OFFLINE" = 1 ]; then
+  log "rebuilt token artifacts without committing or pushing"
   exit 0
 fi
 

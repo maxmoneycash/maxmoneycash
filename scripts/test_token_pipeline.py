@@ -1557,8 +1557,13 @@ class TokenPipelineTests(unittest.TestCase):
         ledger, production absurdly high) shows the harness does see a POST."""
         with tempfile.TemporaryDirectory() as tmp:
             box = CollectorSandbox(tmp, stale_ledger())
+            # Offline mode skips reconciliation. Exercise the live hook with
+            # mocked HTTP/Keychain and disable unrelated network collectors.
+            (box.repo / "scripts/cursor_usage.py").write_text("raise SystemExit(1)\n")
+            (box.repo / "scripts/run_cloud_collection.sh").write_text("exit 1\n")
+            flags = {"TOKENSTATS_OFFLINE": "0", "TOKENSTATS_STRICT_SCANS": "1"}
             before = box.digest("tokens.json")
-            result = box.run(TOKENSTATS_STRICT_SCANS="1")
+            result = box.run(**flags)
             log = (box.home / "Library" / "Logs" / "tokenstats-reconcile.log").read_text()
             self.assertIn("REFUSED, not posting", log, result.stdout + result.stderr)
             self.assertIn("server drift check refused or failed", result.stdout)
@@ -1568,7 +1573,7 @@ class TokenPipelineTests(unittest.TestCase):
 
             fresh_now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
             (box.repo / "data" / "tokens.json").write_text(json.dumps(stale_ledger(fresh_now)))
-            box.run(TOKENSTATS_STRICT_SCANS="1")
+            box.run(**flags)
             kinds = [kind for kind, _ in box.intercepted()]
             self.assertEqual(kinds, ["GET", "security", "POST"])  # recorded, never sent
 
