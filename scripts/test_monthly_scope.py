@@ -1,11 +1,12 @@
 import copy
 import json
+from pathlib import Path
 import tempfile
 import unittest
 
 import test_token_pipeline as pipeline
 from project_native_agents import project
-from validate_monthly_scope import validate
+from validate_monthly_scope import validate, validate_agents
 
 
 def fixture():
@@ -19,6 +20,45 @@ def fixture():
 
 
 class MonthlyScopeTests(unittest.TestCase):
+    def test_absent_agent_cannot_hide_activity_under_an_empty_headline(self):
+        report = fixture()
+        month = report["monthly"][0]
+        month["agents"][0]["modelBreakdowns"] = month["modelBreakdowns"]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "monthly.json"
+            path.write_text(json.dumps(report))
+            agent = path.parent / "agent-codex.json"
+            for evidence in ({"inputTokens": 1}, {"cacheReadTokens": 1}, {"outputTokens": 1},
+                             {"cacheCreationTokens": 1}, {"totalCost": 0.01}, {"costUSD": 0.01},
+                             {"models": {"name": {"inputTokens": 1}}},
+                             {"modelBreakdowns": [{"modelName": "other", "cost": 0.01}]}):
+                for position in ("month", "totals"):
+                    with self.subTest(evidence=evidence, position=position):
+                        row = {"month": month["period"], "totalTokens": 0}
+                        totals = {"totalTokens": 0}
+                        (row if position == "month" else totals).update(evidence)
+                        agent.write_text(json.dumps({"monthly": [row], "totals": totals}))
+                        with self.assertRaisesRegex(ValueError, "Activity for codex absent"):
+                            validate_agents(path, ["codex"])
+
+    def test_present_fee_only_agent_is_not_mistaken_for_an_absent_agent(self):
+        report = fixture()
+        month = report["monthly"][0]
+        month["metadata"]["agents"] = ["codex"]
+        row = month["agents"][0]
+        row["agent"] = "codex"
+        row["modelBreakdowns"] = month["modelBreakdowns"]
+        for target in (month, report["totals"], row, row["modelBreakdowns"][0]):
+            for key in target.keys() & {"inputTokens", "outputTokens", "cacheReadTokens", "totalTokens"}:
+                target[key] = 0
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "monthly.json"
+            path.write_text(json.dumps(report))
+            codex = project(report)["codex"]
+            self.assertEqual(codex["totals"]["totalCost"], 2.5)
+            (path.parent / "agent-codex.json").write_text(json.dumps(codex))
+            validate_agents(path, ["codex"])
+
     def test_projected_rows_keep_shared_models_quotes_and_provider_totals(self):
         report = fixture()
         month = report["monthly"][0]
