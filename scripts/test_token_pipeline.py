@@ -7,6 +7,7 @@ import io
 import json
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -454,6 +455,10 @@ class TokenPipelineTests(unittest.TestCase):
 
     def test_readme_keeps_the_july_card_compositions(self):
         readme = (ROOT.parent / "README.md").read_text()
+        readme = re.sub(
+            r"https://raw\.githubusercontent\.com/maxmoneycash/maxmoneycash/[0-9a-f]{40}/assets/",
+            "./assets/", readme,
+        )
 
         for expected in (
             './assets/neofetch.svg',
