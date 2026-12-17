@@ -408,6 +408,11 @@ def main():
         if loaded:
             baselines.append(loaded)
     for baseline in baselines:
+        expected = floor_total_tokens(dict(baseline.get("totals") or {})).get("totalTokens")
+        actual = sum(floor_total_tokens(dict(m)).get("totalTokens", 0)
+                     for m in baseline.get("monthly", []))
+        if expected is not None and actual != expected:
+            raise ValueError("Frozen baseline monthly usage disagrees with its total")
         for raw_month in baseline.get("monthly", []):
             bm = dict(raw_month)
             floor_total_tokens(bm)

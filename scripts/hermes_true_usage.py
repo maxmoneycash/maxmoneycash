@@ -118,8 +118,8 @@ def aggregate_sessions(sessions, excluded_profiles=None, excluded_keys=None):
     return totals, out_monthly
 
 
-def session_keys_are_covered_by_ccusage(sessions, keys, ccusage):
-    """Prove that ccusage covers selected durable Hermes sessions by month.
+def selected_usage(sessions, keys):
+    """Collect the monthly evidence needed to check a direct scan.
 
     The cache folds reasoning into outputTokens while ccusage exposes reasoning
     only through totalTokens. Durable dump-backed entries also retain their raw
@@ -140,13 +140,17 @@ def session_keys_are_covered_by_ccusage(sessions, keys, ccusage):
             "totalTokens": 0,
         })
         if "rawOutputTokens" not in entry:
-            return False
+            return {}
         for component in ("inputTokens", "cacheCreationTokens", "cacheReadTokens"):
             value = entry.get(component, 0)
             bucket[component] += value
         bucket["outputTokens"] += entry["rawOutputTokens"]
         bucket["totalTokens"] += sum(entry.get(component, 0) for component in COMPONENTS)
 
+    return selected_monthly
+
+
+def covers_usage(ccusage, selected_monthly):
     if not selected_monthly:
         return False
     ccusage_monthly = {row.get("period"): row for row in ccusage.get("monthly") or []}
@@ -158,6 +162,25 @@ def session_keys_are_covered_by_ccusage(sessions, keys, ccusage):
             if (observed.get(component) or 0) < value:
                 return False
     return True
+
+
+def check_cloud_overlap(report, excluded_monthly, retained_months):
+    """Reject partial mirrors before a duplicated total can become the new floor."""
+    if excluded_monthly and not covers_usage(report, excluded_monthly):
+        raise ValueError("Cloud scan no longer covers mirrored Hermes usage")
+    # A pruned or unverified session remains in the cache. With additional
+    # cloud activity in that month, its absence from the dump cannot prove
+    # its absence from the monthly report. Disjoint months are safe.
+    for month in report.get("monthly") or []:
+        period = month.get("period")
+        if period in retained_months:
+            covered = excluded_monthly.get(period, {}).get("totalTokens", 0)
+            if (month.get("totalTokens") or 0) > covered:
+                raise ValueError("Cannot separate retained Hermes sessions from cloud usage")
+
+
+def session_keys_are_covered_by_ccusage(sessions, keys, ccusage):
+    return covers_usage(ccusage, selected_usage(sessions, keys))
 
 
 def entry_from_row(row):
@@ -281,6 +304,7 @@ def main():
 
     excluded_keys = set()
     covered_profiles = []
+    retained_months = set()
     for profile, ccusage_path in covered_dump_profiles:
         profile_keys = {
             key for key in dump_keys if key.split(":", 1)[0] == profile
@@ -291,6 +315,9 @@ def main():
         ):
             excluded_keys.update(profile_keys)
             covered_profiles.append(profile)
+        retained_months.update(entry["month"] for key, entry in sessions.items()
+                               if key.startswith(profile + ":") and key not in excluded_keys)
+        check_cloud_overlap(ccusage, selected_usage(sessions, excluded_keys), retained_months)
 
     totals, out_monthly = aggregate_sessions(sessions, excluded_keys=excluded_keys)
     generated = (datetime.datetime.now(datetime.timezone.utc)
@@ -301,6 +328,10 @@ def main():
         "generated_at": generated,
         "excludedProfiles": sorted(set(covered_profiles)),
         "excludedSessionCount": len(excluded_keys),
+        # Only monthly counts go to the merge step. It rechecks overlap
+        # after making per-source corrections, before adding other machines.
+        "excludedMonthly": selected_usage(sessions, excluded_keys),
+        "retainedMonths": sorted(retained_months),
     }, sys.stdout)
 
 
