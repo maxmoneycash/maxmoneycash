@@ -59,6 +59,9 @@ LOWER_RATIO = 1.10
 # with the ledger's rows, without ever lowering the total.
 MODEL_DRIFT_RATIO = 1.10
 MAX_LEDGER_AGE = datetime.timedelta(hours=2)
+# A read can finish after its network timeout if the host hibernates.
+# Do not adjust balances based on a comparison suspended across that gap.
+MAX_COMPARISON_AGE = datetime.timedelta(seconds=90)
 MAX_MODEL_ROWS = 128
 
 
@@ -216,7 +219,11 @@ def payload_summary(payload):
             f"models={t['models_used']} apps={t['apps_used']}")
 
 
-def main(argv=None, now=None):
+def utc_now():
+    return datetime.datetime.now(datetime.timezone.utc)
+
+
+def main(argv=None, now=None, *, clock=utc_now):
     ap = argparse.ArgumentParser(description="commits.sh server drift check")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--force", action="store_true")
@@ -232,16 +239,24 @@ def main(argv=None, now=None):
         if not dry:
             print("reconcile: --ledger audits only; running as --dry-run")
         dry = True
-    now = now or datetime.datetime.now(datetime.timezone.utc)
-
     ledger = json.loads(pathlib.Path(ledger_path).read_text())
     raw_audited = (ledger.get("totals") or {}).get("totalTokens")
     audited = usable_total(raw_audited)
-    reason = stale_reason(ledger, now)
-    if reason is None and audited is None:
-        reason = f"ledger total {raw_audited!r} is not a positive token count"
-    if reason:
-        print(f"reconcile: REFUSED, not posting: {reason}")
+    started = now or clock()
+
+    def expired(at, previous):
+        # Network and Keychain calls can resume long after the Mac slept.
+        reason = stale_reason(ledger, at)
+        if not reason and (at < previous or at - started > MAX_COMPARISON_AGE):
+            reason = "server comparison expired or clock moved backwards"
+        if reason:
+            print(f"reconcile: REFUSED, not posting: {reason}")
+        return reason is not None
+
+    if expired(started, started):
+        return 2
+    if audited is None:
+        print(f"reconcile: REFUSED, not posting: ledger total {raw_audited!r} is not a positive token count")
         return 2
 
     try:
@@ -250,6 +265,9 @@ def main(argv=None, now=None):
     except Exception as exc:
         print(f"reconcile: server unreachable ({exc}); skipping")
         return 1
+    observed = now or clock()
+    if expired(observed, started):
+        return 2
     current = usable_total(raw_current)
     if current is None:
         print(f"reconcile: REFUSED, not posting: server total {raw_current!r} "
@@ -278,6 +296,8 @@ def main(argv=None, now=None):
     if not token:
         print(f"reconcile: {verb} needed ({why}) but no Keychain token (service cm-ingest-token)")
         return 1
+    if expired(now or clock(), observed):
+        return 2
     print(f"reconcile: posting to {verb} production ({why})")
     body = _curl([
         "-X", "POST", f"{API}/api/ingest",

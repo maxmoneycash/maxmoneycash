@@ -34,6 +34,23 @@ model breakdown must reconcile with its agent. A drop in an OpenRouter or
 Grokbot month's recorded charges stops publication, even when the missing
 receipts contain no tokens.
 
+## Sleep and wake
+
+The collector records the start of its first monthly read as `generated_at`.
+A laptop can hibernate while a reader is running and wake up hours later
+with a successful exit code. For readers run by `run_scan` and the Cursor
+fetch, a result over the configured deadline follows the timeout fallback.
+The elapsed time check uses whole seconds.
+An expired monthly scan leaves the last accepted ledger in place.
+
+The builder rejects explicit scan start times more than two hours old or
+more than five minutes in the future. For standalone rebuilds without
+`--scan-start`, it uses the modification time of the monthly export.
+Copying or editing that file can change its timestamp.
+Reconciliation checks the time again before looking up the credential and
+before sending an adjustment. A comparison that took over 90 seconds or
+crossed a backwards clock change is discarded. The next normal run retries.
+
 ## Checking price changes
 
 The collector keeps the scanner's positive quotes. For usage without a
