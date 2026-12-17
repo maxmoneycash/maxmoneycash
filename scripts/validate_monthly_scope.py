@@ -69,18 +69,26 @@ def validate(report):
     conserved(report.get("totals"), report["monthly"])
 
 
+def has_agent_models(report):
+    return all("modelBreakdowns" in a for m in report["monthly"] for a in m["agents"])
+
+
 def validate_agents(path, agents):
     # Scans run at different times and may cross a local month boundary.
     # A positive all-time native result still requires some local activity.
     with path.open() as source:
         report = json.load(source)
     active = {a["agent"] for month in report["monthly"] for a in month["agents"] if a["totalTokens"]}
+    complete = has_agent_models(report)
     for agent in agents:
         with (path.parent / f"agent-{agent}.json").open() as source:
             scan = json.load(source)
         months = scan.get("monthly")
         if not isinstance(months, list) or not isinstance(scan.get("totals"), dict):
             raise ValueError(f"Invalid monthly report for {agent}")
+        if complete and agent not in active and (scan["totals"].get("totalTokens")
+                                                or any(row.get("totalTokens") for row in months)):
+            raise ValueError(f"Activity for {agent} absent from the monthly snapshot")
         if agent in active and (not scan["totals"].get("totalTokens")
                                 or not any(row.get("totalTokens") for row in months)):
             raise ValueError(f"Empty monthly report for active agent {agent}")

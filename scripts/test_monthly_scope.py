@@ -4,6 +4,7 @@ import tempfile
 import unittest
 
 import test_token_pipeline as pipeline
+from project_native_agents import project
 from validate_monthly_scope import validate
 
 
@@ -18,6 +19,115 @@ def fixture():
 
 
 class MonthlyScopeTests(unittest.TestCase):
+    def test_projected_rows_keep_shared_models_quotes_and_provider_totals(self):
+        report = fixture()
+        month = report["monthly"][0]
+        month["metadata"]["agents"] = ["claude", "kimi", "../ignored"]
+        model = month["modelBreakdowns"][0]
+        month["agents"] = [
+            {**month["agents"][0], "agent": name, "modelBreakdowns": [model.copy()]}
+            for name in month["metadata"]["agents"]
+        ]
+        for key in report["totals"]:
+            report["totals"][key] *= 3
+            month[key] *= 3
+        month["modelBreakdowns"] = [model] * 3
+        before = copy.deepcopy(report)
+        projected = project(report)
+        self.assertEqual(set(projected), {"claude", "kimi"})
+        for agent in projected.values():
+            self.assertEqual(agent["totals"]["totalTokens"], 20)
+            self.assertEqual(agent["totals"]["totalCost"], 2.5)
+            self.assertEqual(agent["monthly"][0]["models"]["shared"]["inputTokens"], 10)
+        self.assertEqual(report, before)
+
+    def test_older_month_without_model_detail_keeps_standalone_scans(self):
+        report = fixture()
+        month = report["monthly"][0]
+        month["metadata"]["agents"] = ["codex"]
+        month["agents"][0]["agent"] = "codex"
+        previous = copy.deepcopy(month)
+        previous["period"] = "2026-09"
+        month["agents"][0]["modelBreakdowns"] = month["modelBreakdowns"]
+        report["monthly"].insert(0, previous)
+        for key in report["totals"]:
+            report["totals"][key] *= 2
+        self.assertEqual(project(report), {})
+
+    def test_projection_refuses_conflicting_models_even_when_totals_match(self):
+        for defect in ("name", "counts", "cost", "invalid"):
+            with self.subTest(defect=defect):
+                report = fixture()
+                month = report["monthly"][0]
+                model = month["modelBreakdowns"][0]
+                month["modelBreakdowns"] = [
+                    dict(model, inputTokens=5, cost=1.25),
+                    dict(model, modelName="other", inputTokens=5, outputTokens=0,
+                         cacheReadTokens=0, cost=1.25),
+                ]
+                first, second = copy.deepcopy(month["modelBreakdowns"])
+                if defect == "name":
+                    first["modelName"] = "wrong"
+                if defect == "counts":
+                    first["inputTokens"], second["inputTokens"] = 4, 6
+                if defect == "cost":
+                    first["cost"], second["cost"] = 1, 1.5
+                if defect == "invalid":
+                    first["inputTokens"] = True
+                month["agents"][0]["modelBreakdowns"] = [first, second]
+                with self.assertRaises(ValueError):
+                    project(report)
+
+    def test_complete_native_codex_report_does_not_pick_up_later_turns(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            box = pipeline.CollectorSandbox(tmp, pipeline.stale_ledger(total=10))
+            fake = pipeline.TokenPipelineTests().fake_counter(box, codex_fails=False)
+            monthly = box.tmp / "fake-counter/monthly.json"
+            report = fixture()
+            month = report["monthly"][0]
+            month["metadata"]["agents"] = ["codex"]
+            row = month["agents"][0]
+            row["agent"] = "codex"
+            row["modelBreakdowns"] = month["modelBreakdowns"]
+            monthly.write_text(json.dumps(report))
+            # A later standalone scan would return 100 instead of the original
+            # 20 tokens. Other agents have no detailed rows and still need it.
+            trace = box.tmp / "calls"
+            fake.write_text(fake.read_text().replace(
+                "#!/bin/sh\n", f"#!/bin/sh\necho \"$1\" >> '{trace}'\n").replace(
+                '  *) cat "$D/agent.json"', """  *) echo '{"monthly":[],"totals":{}}'"""))
+            before = box.digest("tokens.json")
+            audit = box.tmp / "audit"
+            result = box.run(CCUSAGE=str(fake), TOKENSTATS_AUDIT_DIR=str(audit))
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            calls = trace.read_text().splitlines()
+            self.assertNotIn("codex", calls)
+            self.assertIn("claude", calls)
+            ledger = json.loads((audit / "tokens.json").read_text())
+            self.assertEqual(ledger["corrections"]["codexTrueTotal"], 20)
+            self.assertEqual(ledger["corrections"]["codexReportedTotal"], 20)
+            local = next(s for s in ledger["sources"] if s["label"] == "local")
+            self.assertEqual(local["totals"]["totalTokens"], 20)
+            self.assertEqual(local["totals"]["totalCost"], 2.5)
+            self.assertEqual(box.digest("tokens.json"), before)
+
+    def test_newly_active_agent_must_wait_for_a_matching_monthly_scan(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            box = pipeline.CollectorSandbox(tmp, pipeline.stale_ledger(total=10))
+            fake = pipeline.TokenPipelineTests().fake_counter(box, codex_fails=False)
+            monthly = box.tmp / "fake-counter/monthly.json"
+            report = json.loads(monthly.read_text())
+            month = report["monthly"][0]
+            month["agents"][0]["modelBreakdowns"] = month["modelBreakdowns"]
+            monthly.write_text(json.dumps(report))
+            before = box.digest("tokens.json")
+            audit = box.tmp / "audit"
+            result = box.run(CCUSAGE=str(fake), TOKENSTATS_AUDIT_DIR=str(audit))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Activity for codex absent", result.stderr)
+            self.assertFalse((audit / "tokens.json").exists())
+            self.assertEqual(box.digest("tokens.json"), before)
+
     def test_accepts_unknown_agents_and_headline_reasoning_without_mutation(self):
         report = fixture()
         before = copy.deepcopy(report)

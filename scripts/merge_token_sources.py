@@ -185,13 +185,13 @@ def merge_agent(sources):
     return {"monthly": monthly, "totals": totals}
 
 
-def unified_agent_reports(monthly_sources):
+def unified_agent_reports(monthly_sources, names=UNIFIED_AGENTS):
     """Project the scanner's named rows without adding usage to the grand total."""
     months = {}
     for source in monthly_sources:
         for month in source.get("monthly", []):
             for row in month.get("agents") or []:
-                if not isinstance(row, dict) or row.get("agent") not in UNIFIED_AGENTS:
+                if not isinstance(row, dict) or row.get("agent") not in names:
                     continue
                 # Share only the same counters as a standalone agent report.
                 if "modelBreakdowns" in row:
