@@ -16,6 +16,20 @@ last successfully rendered cards stay in place.
 | **launchd interval** | every 15 minutes on this Mac | Runs the collector, which can skip a push when little has changed |
 | **Freshness guard** | inside `readme.yml` | Opens a GitHub issue if `tokens.json` goes >8h stale |
 
+## Keeping the agent totals on the same scan
+
+For Claude, Codex, Droid, Kimi, OpenCode and Muse the collector reuses the
+local monthly report when every agent row includes model detail. It checks
+the token categories and costs per model across agents against the month.
+A conflicting breakdown stops publication. This keeps activity that arrives
+during the daily scan out of the earlier agent totals until the next run.
+
+Older readers that omit model detail keep their standalone scans. The
+collector still checks agents missing from the monthly report separately.
+If a new agent starts recording tokens after a complete monthly scan,
+publication waits for a matching scan. Cloud data, older readers and
+historical recovery estimates can differ from the local monthly snapshot.
+
 ## Choosing the local scanner
 
 The collector checks installed Turbo Tokens versions in the user's local
@@ -33,20 +47,6 @@ also take part in the existing check for lost agent history. A supplied
 model breakdown must reconcile with its agent. A drop in an OpenRouter or
 Grokbot month's recorded charges stops publication, even when the missing
 receipts contain no tokens.
-
-## Keeping the agent totals on the same scan
-
-For Claude, Codex, Droid, Kimi, OpenCode and Muse the collector reuses the
-local monthly report when every agent row includes model detail. It checks
-the token categories and costs per model across agents against the month.
-A conflicting breakdown stops publication. This keeps activity that arrives
-during the daily scan out of the earlier agent totals until the next run.
-
-Older readers that omit model detail keep their standalone scans. The
-collector still checks agents missing from the monthly report separately.
-If a new agent starts recording tokens after a complete monthly scan,
-publication waits for a matching scan. Cloud data, older readers and
-historical recovery estimates can differ from the local monthly snapshot.
 
 ## Checking price changes
 
