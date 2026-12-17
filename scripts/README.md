@@ -16,6 +16,24 @@ last successfully rendered cards stay in place.
 | **launchd interval** | every 15 minutes on this Mac | Runs the collector, which can skip a push when little has changed |
 | **Freshness guard** | inside `readme.yml` | Opens a GitHub issue if `tokens.json` goes >8h stale |
 
+## Choosing the local scanner
+
+The collector checks installed Turbo Tokens versions in the user's local
+bin directory, both Homebrew locations and the commits.sh Mac app. It
+uses the newest stable version for the whole run. Equal versions keep
+that search order. Set `CCUSAGE` to pin a different executable or command.
+
+An unreadable version gets a warning. If all installed readers fail the
+version check, the scan stops before publication. The existing ccusage
+fallback still applies when no native executable is installed.
+
+OpenRouter, Grokbot and T3 Code counts come from the same monthly scan
+as the overall total. The receipt labels those rows separately. They
+also take part in the existing check for lost agent history. A supplied
+model breakdown must reconcile with its agent. A drop in an OpenRouter or
+Grokbot month's recorded charges stops publication, even when the missing
+receipts contain no tokens.
+
 ## Checking price changes
 
 The collector keeps the scanner's positive quotes. For usage without a

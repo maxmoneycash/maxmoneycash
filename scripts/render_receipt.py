@@ -5,7 +5,7 @@ import hashlib
 import re
 from collections import defaultdict
 
-from common import AGENT_LABELS, compact, esc, money, shown_value, source_total, write_svg
+from common import AGENT_LABELS, compact, esc, money, share_label, shown_value, source_total, write_svg
 
 PAPER = "#f7f3e9"
 INK = "#211c16"
@@ -163,11 +163,10 @@ def _build(tokens):
     p.kv("OUTPUT (WRITTEN)", f"{out_total:,}", bold=True)
     for name, a in ordered:
         out_a = a["totals"].get("outputTokens") or 0
-        pct = 100 * out_a / out_total if out_total else 0
-        p.kv(f"  · {AGENT_LABELS[name]}", f"{out_a:,} ({pct:.0f}%)", gap=17)
+        p.kv(f"  · {AGENT_LABELS[name]}", f"{out_a:,} ({share_label(out_a, out_total)})", gap=17)
     remaining_out = out_total - sum(a["totals"].get("outputTokens", 0) for _, a in ordered)
     if remaining_out > 0:
-        p.kv("  · UNATTRIBUTED", f"{remaining_out:,} ({100 * remaining_out / out_total:.0f}%)", gap=17)
+        p.kv("  · UNATTRIBUTED", f"{remaining_out:,} ({share_label(remaining_out, out_total)})", gap=17)
     novels = out_total * 0.75 / 90_000
     p.kv("  ≈ NOVELS WRITTEN", f"{novels:,.0f}", gap=20, color=FAINT)
     p.kv("FRESH INPUT (READ)", f"{totals['inputTokens']:,}")

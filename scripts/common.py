@@ -37,6 +37,9 @@ AGENT_COLORS = {
     "grok": "#1d9bf0",
     "hermes": "#ff9f43",
     "muse": "#db61a2",
+    "openrouter": "#8aceff",
+    "grokbot": "#f0a2a4",
+    "t3code": "#7dd3b0",
 }
 
 AGENT_LABELS = {
@@ -49,6 +52,9 @@ AGENT_LABELS = {
     "grok": "GROK BUILD",
     "hermes": "HERMES SWARM",
     "muse": "MUSE",
+    "openrouter": "OPENROUTER",
+    "grokbot": "GROKBOT",
+    "t3code": "T3 CODE",
 }
 
 
@@ -60,6 +66,13 @@ def esc(s):
         .replace(">", "&gt;")
         .replace('"', "&quot;")
     )
+
+
+def share_label(count, total):
+    """Keep small nonzero rows distinguishable from zero usage."""
+    if not total or not count:
+        return "0%"
+    return "<1%" if count * 100 < total else f"{100 * count / total:.0f}%"
 
 
 def compact(n):

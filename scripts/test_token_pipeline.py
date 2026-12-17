@@ -1979,6 +1979,129 @@ class TokenPipelineTests(unittest.TestCase):
             self.assertIn("keeping previous tokens.json", result.stdout)
             self.assertEqual(box.digest("tokens.json"), before)
 
+    def test_reader_selection_orders_numeric_versions_and_handles_broken_installs(self):
+        selector = load_module("select_counter")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            self.assertIsNone(selector.newest_reader([root / "absent"]))
+            readers = []
+            for i, value in enumerate(("1.9.8", "1.10.0", "1.10.0", "2.0.0-beta")):
+                path = root / f"reader {i}"
+                path.write_text(f"#!/bin/sh\necho turbotokens {value}\n")
+                path.chmod(0o755)
+                readers.append(path)
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(selector.newest_reader(readers), ((1, 10, 0), readers[1]))
+                with self.assertRaises(ValueError):
+                    selector.newest_reader([readers[-1]])
+                with patch.object(subprocess, "run", side_effect=subprocess.TimeoutExpired("reader", 5)):
+                    self.assertIsNone(selector.native_version(readers[0]))
+
+    def test_new_native_agents_reuse_the_monthly_reading_and_keep_loss_detection(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            box = CollectorSandbox(tmp, stale_ledger(total=1_000))
+            fake = self.fake_counter(box, codex_fails=False)
+            monthly = box.tmp / "fake-counter/monthly.json"
+            original = json.loads(monthly.read_text())
+            report = json.loads(monthly.read_text())
+            month = report["monthly"][0]
+            for name, count, cost in (("openrouter", 12000, 0.02), ("grokbot", 0, 0.05), ("t3code", 25, 0)):
+                counts = {"inputTokens": count, "outputTokens": 0, "cacheReadTokens": 0,
+                          "cacheCreationTokens": 0}
+                model = {"modelName": "sample/" + name, **counts, "cost": cost}
+                month["agents"].append({"agent": name, **counts, "totalTokens": count,
+                                         "totalCost": cost, "modelBreakdowns": [model],
+                                         "private": "should-never-be-copied"})
+                month["metadata"]["agents"].append(name)
+                month["modelBreakdowns"].append(model)
+                for row in [month, report["totals"]]:
+                    row["inputTokens"] += count
+                    row["totalTokens"] += count
+                    row["totalCost"] += cost
+            def collect(value, name):
+                monthly.write_text(json.dumps(value))
+                audit = box.tmp / name
+                result = box.run(CCUSAGE=str(fake), TOKENSTATS_AUDIT_DIR=str(audit))
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                return json.loads((audit / "tokens.json").read_text())
+            old = collect(original, "old")
+            new = collect(report, "new")
+            self.assertNotIn("openrouter", old["agents"])
+            self.assertEqual(new["totals"]["totalTokens"] - old["totals"]["totalTokens"], 12025)
+            self.assertAlmostEqual(new["totals"]["totalCost"] - old["totals"]["totalCost"], 0.07)
+            self.assertEqual(new["agents"]["openrouter"]["totals"]["totalTokens"], 12000)
+            self.assertEqual(new["agents"]["t3code"]["totals"]["totalTokens"], 25)
+            self.assertEqual(new["agents"]["grokbot"]["totals"]["totalCost"], 0.05)
+            self.assertNotIn("should-never-be-copied", json.dumps(new))
+            old["totals"]["totalTokens"] = new["totals"]["totalTokens"] + 1
+            losses = agent_drops.drops(new, old)
+            self.assertIn("openrouter 12000->0", losses)
+            self.assertIn("grokbot 2026-10 recorded cost 0.05->0", losses)
+
+    def test_nested_model_totals_must_match_the_agent_before_projection(self):
+        row = {"agent": "openrouter", "inputTokens": 10, "outputTokens": 0,
+               "cacheReadTokens": 0, "cacheCreationTokens": 0, "totalTokens": 10, "totalCost": 0.1}
+        model = {key: row[key] for key in COMPONENT_KEYS}
+        model.update(modelName="sample/main", cost=0.1)
+        source = {"monthly": [{"period": "2026-10", "agents": [row]}]}
+        for change in ({"inputTokens": 500000}, {"cost": 1000}, {"outputTokens": -10}):
+            row["modelBreakdowns"] = [{**model, **change}]
+            with self.assertRaises(ValueError):
+                merge.unified_agent_reports([source])
+        row["modelBreakdowns"] = [model]
+        report = merge.unified_agent_reports([source])["openrouter"]
+        self.assertEqual(report["monthly"][0]["models"]["sample/main"]["totalTokens"], 10)
+
+    def test_recorded_charges_cannot_disappear_behind_a_busier_month(self):
+        def ledger(first, second):
+            return {"agents": {name: {"monthly": [{"month": "2026-09", "totalCost": first},
+                                                  {"month": "2026-10", "totalCost": second}]}
+                               for name in ("openrouter", "grokbot", "t3code", "claude")}}
+        before = ledger(0.05, 0)
+        self.assertEqual(agent_drops.drops(before, ledger(0.05 - 1e-16, 1)), [])
+        self.assertEqual(agent_drops.drops(before, ledger(0.01, 20)), [
+            "openrouter 2026-09 recorded cost 0.05->0.01",
+            "grokbot 2026-09 recorded cost 0.05->0.01",
+        ])
+
+    def test_collector_uses_the_newest_installed_reader_for_every_native_scan(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            box = CollectorSandbox(tmp, stale_ledger(total=1_000))
+            fake = self.fake_counter(box, codex_fails=False, knows_muse=True)
+            local = box.home / ".local/bin/turbotokens"
+            bundled = box.tmp / "Example App/Contents/Resources/turbotokens"
+            trace = box.tmp / "reader.calls"
+            collector = box.repo / "scripts/collect_tokens.sh"
+            # Keep auto-discovery entirely inside the sandbox, even on a Mac
+            # with multiple native versions installed.
+            source = collector.read_text()
+            for system in ("/usr/local/bin", "/opt/homebrew/bin"):
+                source = source.replace(system + "/turbotokens", str(box.tmp / "absent/turbotokens"))
+            source = source.replace("/Applications/commits.sh.app/Contents/Resources/turbotokens",
+                                    str(bundled))
+            collector.write_text(source)
+            for path, version in ((local, "1.1.8"), (bundled, "1.4.1")):
+                path.parent.mkdir(parents=True)
+                path.write_text("#!/bin/sh\n"
+                                f'if [ "$1" = --version ]; then echo "turbotokens {version}"; exit; fi\n'
+                                f'echo "{version} $1" >> "{trace}"\n'
+                                f'exec "{fake}" "$@"\n')
+                path.chmod(0o755)
+            for override, version in (("", "1.4.1"), (str(local), "1.1.8"), (str(bundled), "1.4.1")):
+                with self.subTest(override=override):
+                    trace.write_text("")
+                    audit = box.tmp / ("auto" if not override else "explicit-" + version)
+                    before = box.digest("tokens.json", "grok-cache.json")
+                    result = box.run(CCUSAGE=override, TOKENSTATS_AUDIT_DIR=str(audit),
+                                     TOKENSTATS_STRICT_SCANS="1")
+                    self.assertIn("guard accepts", result.stdout, result.stdout + result.stderr)
+                    calls = [line.split() for line in trace.read_text().splitlines()]
+                    self.assertEqual({v for v, _ in calls}, {version})
+                    self.assertEqual([op for _, op in calls],
+                                     ["monthly", "daily", "--help", "claude", "codex", "droid",
+                                      "kimi", "opencode", "muse"])
+                    self.assertEqual(box.digest("tokens.json", "grok-cache.json"), before)
+
     def test_collector_scans_muse_only_when_the_counter_knows_it(self):
         """Muse needs turbotokens 1.1.6+; an older counter's `muse --help`
         still exits 0, so only its root help can tell."""
@@ -2001,10 +2124,34 @@ class TokenPipelineTests(unittest.TestCase):
                     self.assertNotIn("muse", agents)
                     self.assertNotIn("agent-muse", (audit / "scan-times.txt").read_text())
 
+    def test_all_native_labels_fit_the_wrapped_card_and_receipt(self):
+        data = common.load_tokens()
+        for agent in build.UNIFIED_AGENTS:
+            data["agents"][agent] = {"totals": {"totalTokens": 12000, "outputTokens": 150}}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            with patch("common.ROOT", root), patch("common.ASSETS", root / "assets"):
+                update_readme.render_wrapped.render({}, data)
+                update_readme.render_receipt.render({}, data)
+            receipt = " ".join(ET.parse(root / "assets/receipt.svg").getroot().itertext())
+            svg = ET.parse(root / "assets/wrapped.svg").getroot()
+            labels = [node for node in svg.iter("{http://www.w3.org/2000/svg}text")
+                      if node.text and node.text.endswith("%") and node.get("font-size") == "11"]
+            for agent in build.UNIFIED_AGENTS:
+                name = common.AGENT_LABELS[agent]
+                self.assertIn(name, receipt)
+                self.assertIn(name + " <1%", [node.text for node in labels])
+            self.assertIn("150 (<1%)", receipt)
+            self.assertEqual(common.share_label(0, 1000), "0%")
+            self.assertEqual(common.share_label(1, 100), "1%")
+            for node in labels:
+                self.assertLessEqual(float(node.get("x")) + 7 * len(node.text), 1130)
+                self.assertLess(float(node.get("y")), 470)
+
     def test_every_ledger_agent_has_a_readme_label_and_color(self):
         """render_receipt/render_wrapped index AGENT_LABELS[name]; an agent the
         ledger can emit without a label would crash the README render."""
-        for name in [*merge.AGENTS, "cursor", "grok", "hermes"]:
+        for name in [*merge.AGENTS, *build.UNIFIED_AGENTS, "cursor", "grok", "hermes"]:
             self.assertIn(name, common.AGENT_LABELS)
             self.assertIn(name, common.AGENT_COLORS)
 
