@@ -27,7 +27,7 @@ An unreadable version gets a warning. If all installed readers fail the
 version check, the scan stops before publication. The existing ccusage
 fallback still applies when no native executable is installed.
 
-OpenRouter, Grokbot and T3 Code counts come from the same monthly scan
+OpenRouter, Grokbot, T3 Code and Antigravity counts come from the same monthly scan
 as the overall total. The receipt labels those rows separately. They
 also take part in the existing check for lost agent history. A supplied
 model breakdown must reconcile with its agent. A drop in an OpenRouter or

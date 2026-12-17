@@ -31,7 +31,7 @@ from token_accounting import COMPONENTS, floor_total_tokens
 
 
 # These readers already provide an agent breakdown in the unified monthly scan.
-UNIFIED_AGENTS = ("openrouter", "grokbot", "t3code")
+UNIFIED_AGENTS = ("openrouter", "grokbot", "t3code", "antigravity")
 PLACEHOLDER_MODELS = {"auto", "default", "unknown"}
 MODEL_ALIASES = {
     "gpt-5-3-codex": "gpt-5.3-codex",
