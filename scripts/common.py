@@ -40,6 +40,7 @@ AGENT_COLORS = {
     "openrouter": "#8aceff",
     "grokbot": "#f0a2a4",
     "t3code": "#7dd3b0",
+    "antigravity": "#bba7ff",
 }
 
 AGENT_LABELS = {
@@ -55,6 +56,7 @@ AGENT_LABELS = {
     "openrouter": "OPENROUTER",
     "grokbot": "GROKBOT",
     "t3code": "T3 CODE",
+    "antigravity": "ANTIGRAVITY",
 }
 
 

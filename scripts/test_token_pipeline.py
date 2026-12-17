@@ -2005,7 +2005,8 @@ class TokenPipelineTests(unittest.TestCase):
             original = json.loads(monthly.read_text())
             report = json.loads(monthly.read_text())
             month = report["monthly"][0]
-            for name, count, cost in (("openrouter", 12000, 0.02), ("grokbot", 0, 0.05), ("t3code", 25, 0)):
+            for name, count, cost in (("openrouter", 12000, 0.02), ("grokbot", 0, 0.05),
+                                      ("t3code", 25, 0), ("antigravity", 197, 0.000567)):
                 counts = {"inputTokens": count, "outputTokens": 0, "cacheReadTokens": 0,
                           "cacheCreationTokens": 0}
                 model = {"modelName": "sample/" + name, **counts, "cost": cost}
@@ -2027,14 +2028,20 @@ class TokenPipelineTests(unittest.TestCase):
             old = collect(original, "old")
             new = collect(report, "new")
             self.assertNotIn("openrouter", old["agents"])
-            self.assertEqual(new["totals"]["totalTokens"] - old["totals"]["totalTokens"], 12025)
-            self.assertAlmostEqual(new["totals"]["totalCost"] - old["totals"]["totalCost"], 0.07)
+            self.assertEqual(new["totals"]["totalTokens"] - old["totals"]["totalTokens"], 12222)
+            self.assertAlmostEqual(new["totals"]["totalCost"] - old["totals"]["totalCost"], 0.070567)
+            self.assertNotIn("antigravity", old["agents"])
+            anti = new["agents"]["antigravity"]
+            self.assertEqual(anti["totals"]["totalTokens"], 197)
+            self.assertEqual(anti["monthly"][0]["models"]["sample/antigravity"]["totalTokens"], 197)
+            self.assertAlmostEqual(anti["totals"]["totalCost"], 0.000567)
             self.assertEqual(new["agents"]["openrouter"]["totals"]["totalTokens"], 12000)
             self.assertEqual(new["agents"]["t3code"]["totals"]["totalTokens"], 25)
             self.assertEqual(new["agents"]["grokbot"]["totals"]["totalCost"], 0.05)
             self.assertNotIn("should-never-be-copied", json.dumps(new))
             old["totals"]["totalTokens"] = new["totals"]["totalTokens"] + 1
             losses = agent_drops.drops(new, old)
+            self.assertIn("antigravity 197->0", losses)
             self.assertIn("openrouter 12000->0", losses)
             self.assertIn("grokbot 2026-10 recorded cost 0.05->0", losses)
 
