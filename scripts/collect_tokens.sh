@@ -384,6 +384,9 @@ if grep -q '^daily ' "$SCAN_FAILURES"; then
   CARRIED=$(python3 "$REPO_DIR/scripts/carry_daily.py" data/tokens.json "$TMP/tokens.out")
   if [ -n "$CARRIED" ]; then log "daily scan failed: $CARRIED"; fi
 fi
+# Streak and busiest day outlive the 35-day window (README RECORDS rows).
+python3 "$REPO_DIR/scripts/daily_records.py" data/tokens.json "$TMP/tokens.out" \
+  "$REPO_DIR/data/daily_records_seed.json" || log "WARNING: daily records not updated"
 if [ -n "$AUDIT_DIR" ]; then
   cp "$TMP/tokens.out" "$AUDIT_DIR/tokens.json"
   cp "$SCAN_FAILURES" "$AUDIT_DIR/scan-failures.txt"

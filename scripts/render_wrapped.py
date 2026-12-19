@@ -1,6 +1,9 @@
 """Year-in-tokens wrapped card: 1200x630 editorial share card for X."""
 import datetime
+import re
+from collections import defaultdict
 
+from model_names import family_of, normalize
 from common import (
     AGENT_COLORS,
     AGENT_LABELS,
@@ -17,6 +20,27 @@ MONO = "ui-monospace,'JetBrains Mono','SF Mono',Menlo,Consolas,monospace"
 CURSOR_COLOR = "#e3e9f0"
 
 W, H = 1200, 630
+
+
+def vendor(model):
+    family = family_of(model)
+    if family != "other":
+        return family
+    name = re.sub(r"^cursor-", "", normalize(model).lower().split("/")[-1])
+    return re.split(r"[-.\d]", name)[0] or "other"
+
+
+def vendor_line(tokens):
+    """The model makers behind most of the tokens, e.g. 'claude · gpt · grok · gemini +'."""
+    volume = defaultdict(int)
+    for m in tokens["monthly"]:
+        for b in m["modelBreakdowns"]:
+            volume[vendor(b["modelName"])] += (
+                b["inputTokens"] + b["outputTokens"]
+                + b.get("cacheCreationTokens", 0) + b.get("cacheReadTokens", 0)
+            )
+    ranked = [v for v, n in sorted(volume.items(), key=lambda kv: (-kv[1], kv[0])) if n and v != "other"]
+    return " · ".join(ranked[:4]) + (" +" if len(ranked) > 4 else "")
 
 
 def render(gh, tokens):
@@ -99,8 +123,8 @@ def render(gh, tokens):
     stats = [
         ("OUTPUT WRITTEN", compact(totals["outputTokens"]), f"≈ {novels:,.0f} novels"),
         ("CACHE HIT RATE", f"{cache_pct:.1f}%", "context re-reads"),
-        ("MODELS USED", str(n_models), "claude · fable · gpt · kimi +"),
-        ("AVG / MONTH", money(spend / max(len(tokens["monthly"]), 1)), "every month, all year"),
+        ("MODELS USED", str(n_models), vendor_line(tokens)),
+        ("AVG / MONTH", money(spend / max(len(tokens["monthly"]), 1)), f"over {len(tokens['monthly'])} months"),
     ]
     col_w = (W - 140) / 4
     for i, (label, value, sub) in enumerate(stats):

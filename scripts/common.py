@@ -1,4 +1,5 @@
 """Shared helpers for the README card renderers."""
+import datetime
 import json
 import os
 import pathlib
@@ -40,7 +41,9 @@ AGENT_COLORS = {
     "openrouter": "#8aceff",
     "grokbot": "#f0a2a4",
     "t3code": "#7dd3b0",
-    "antigravity": "#bba7ff",
+    # Matches commits.sh (web/src/lib/badges/readme/ledger.ts AGENT_COLORS).
+    "gemini": "#5691f1",
+    "antigravity": "#43aac2",
 }
 
 AGENT_LABELS = {
@@ -51,11 +54,12 @@ AGENT_LABELS = {
     "opencode": "OPENCODE",
     "cursor": "CURSOR",
     "grok": "GROK BUILD",
-    "hermes": "HERMES SWARM",
+    "hermes": "HERMES CLOUD",
     "muse": "MUSE",
     "openrouter": "OPENROUTER",
     "grokbot": "GROKBOT",
     "t3code": "T3 CODE",
+    "gemini": "GEMINI CLI",
     "antigravity": "ANTIGRAVITY",
 }
 
@@ -102,6 +106,49 @@ def shown_value(totals):
     except (OSError, ValueError, KeyError, TypeError):
         return calculated, False
     return value + max(0.0, calculated - at_set), True
+
+
+def _daily_rows(tokens):
+    rows = [d for d in tokens.get("daily") or [] if len(str(d.get("period", ""))) == 10]
+    return sorted(rows, key=lambda d: d["period"])
+
+
+def recent_agents(tokens, days=30):
+    """Agents with recorded usage in the newest `days` days of the daily
+    window, busiest first (by their current and previous month's tokens).
+    Names are the scanner's own ("claude", "antigravity", ...)."""
+    rows = _daily_rows(tokens)
+    if not rows:
+        return []
+    newest = datetime.date.fromisoformat(rows[-1]["period"])
+    since = (newest - datetime.timedelta(days=days - 1)).isoformat()
+    names = []
+    for row in rows:
+        if row["period"] < since or not row.get("totalTokens"):
+            continue
+        for name in (row.get("metadata") or {}).get("agents") or []:
+            if name not in names:
+                names.append(name)
+    this_month = newest.strftime("%Y-%m")
+    last_month = (newest.replace(day=1) - datetime.timedelta(days=1)).strftime("%Y-%m")
+
+    def recent_volume(name):
+        agent = (tokens.get("agents") or {}).get(name) or {}
+        return sum(m.get("totalTokens") or 0 for m in agent.get("monthly") or []
+                   if m.get("month") in (this_month, last_month))
+
+    return sorted(names, key=lambda n: (-recent_volume(n), names.index(n)))
+
+
+def month_share(tokens, name):
+    """(agent tokens, all tokens) for the newest month on record."""
+    months = tokens.get("monthly") or []
+    if not months:
+        return 0, 0
+    period = months[-1]["period"]
+    agent = (tokens.get("agents") or {}).get(name) or {}
+    mine = sum(m.get("totalTokens") or 0 for m in agent.get("monthly") or [] if m.get("month") == period)
+    return mine, months[-1].get("totalTokens") or 0
 
 
 def load_tokens():

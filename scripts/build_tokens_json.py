@@ -24,6 +24,7 @@ import datetime
 import copy
 import json
 import pathlib
+import platform
 import sys
 
 from model_pricing import reference_cost
@@ -304,6 +305,15 @@ def corrected_months(unified, agents_raw, codex_true, kimi_true):
     return monthly
 
 
+def scan_host():
+    release = platform.mac_ver()[0]
+    return {
+        "os": f"macOS {release}" if release else platform.system(),
+        "arch": platform.machine(),
+        "kernel": f"{platform.system()} {platform.release()}",
+    }
+
+
 def main():
     d = pathlib.Path(sys.argv[1])
     unified = load(d, "monthly.json")
@@ -555,6 +565,9 @@ def main():
         "daily": daily["daily"],
         "agents": agents,
         "sources": sources,
+        # The Mac that ran the scan, for the README header (the cards render
+        # on a Linux runner and can't read it themselves).
+        "host": scan_host(),
         "corrections": {
             "accountingRevision": ACCOUNTING_REVISION,
             "codexCumulativeAdjusted": True,

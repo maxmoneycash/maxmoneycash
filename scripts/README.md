@@ -112,3 +112,17 @@ collector. It is guarded to no-op unless it's the owner's clone on macOS with
 `bun` available, so it's safe in cloud sessions, forks, and other machines. A
 mkdir lock prevents overlapping sessions from stacking pushes. Logs to
 `~/Library/Logs/tokenstats.log` (same log as launchd).
+
+## Records and the header card
+
+The ledger's daily rows cover 35 days. `daily_records.py` keeps the current
+streak's first day and the all-time busiest day in `records`, carried from
+the previous ledger on every run (first run: `data/daily_records_seed.json`).
+The token-ops RECORDS rows read them, so the streak keeps counting past five
+weeks.
+
+The header card's OS, Shell, Agents, CPU and GPU rows come from the ledger:
+`host` (the Mac that ran the scan), agents with usage in the last 30 days,
+and the two agents with the most tokens all-time with their share of the
+newest month. Model families and labels come from `model_names.py`, a port
+of commits.sh's card code that `test_model_names.py` checks name by name.
