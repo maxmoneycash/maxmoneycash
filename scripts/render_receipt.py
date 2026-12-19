@@ -5,6 +5,7 @@ import hashlib
 import re
 from collections import defaultdict
 
+from model_names import claude_generation_label, family_of
 from common import AGENT_LABELS, compact, esc, money, share_label, shown_value, source_total, write_svg
 
 PAPER = "#f7f3e9"
@@ -118,11 +119,14 @@ def _build(tokens):
                 + b.get("cacheCreationTokens", 0) + b.get("cacheReadTokens", 0)
             )
 
-    CLAUDE_SPLIT = [
-        ("  · OPUS 4.7", "claude-opus-4-7"),
-        ("  · OPUS 4.8", "claude-opus-4-8"),
-        ("  · FABLE 5", "claude-fable-5"),
-    ]
+    # Claude's three busiest models all-time (was a fixed Opus 4.7 / Opus 4.8
+    # / Fable 5 list that stopped describing the work once newer models took
+    # over).
+    claude_models = sorted(
+        (name for name, total in model_tot.items() if total and family_of(name) == "claude"),
+        key=lambda name: (-model_tot[name], name),
+    )[:3]
+    CLAUDE_SPLIT = [(f"  · {claude_generation_label(name)}", name) for name in claude_models]
 
     p = Paper()
     p.space(20)

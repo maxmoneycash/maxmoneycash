@@ -3,7 +3,8 @@ import datetime
 import re
 from collections import defaultdict
 
-from common import THEME, compact, esc, money, write_svg
+from common import AGENT_COLORS, THEME, compact, esc, money, write_svg
+from model_names import family_of, format_model_label, normalize  # noqa: F401 (re-exported for tests)
 
 MONO = "ui-monospace,'JetBrains Mono','SF Mono',Menlo,Consolas,monospace"
 
@@ -12,6 +13,7 @@ MONO = "ui-monospace,'JetBrains Mono','SF Mono',Menlo,Consolas,monospace"
 FAMILIES = [
     ("claude", "Claude", "#d97757"),
     ("gpt", "GPT", "#19c37d"),
+    ("gemini", "Gemini", AGENT_COLORS["gemini"]),
     ("kimi", "Kimi", "#a371f7"),
     ("glm", "GLM", "#58a6ff"),
 ]
@@ -20,26 +22,6 @@ OTHER = ("other", "Other", "#8b949e")
 W = 560
 LEFT = 46
 INNER = 470  # usable width inside the card
-
-
-def family_of(model):
-    m = model.lower()
-    if "claude" in m or "haiku" in m or "opus" in m or "sonnet" in m or "fable" in m:
-        return "claude"
-    if "gpt" in m or "codex" in m:
-        return "gpt"
-    if "kimi" in m:
-        return "kimi"
-    if "glm" in m:
-        return "glm"
-    return "other"
-
-
-def normalize(model):
-    """Collapse vendor date-suffixes and dash/dot variants of the same model."""
-    m = re.sub(r"-\d{8}$", "", model)  # claude-opus-4-5-20251101 → claude-opus-4-5
-    m = re.sub(r"^gpt-(\d)-(\d)-", r"gpt-\1.\2-", m)  # gpt-5-3-codex → gpt-5.3-codex
-    return m
 
 
 def tokens_of(b):
@@ -54,6 +36,25 @@ def _heading(y, text):
 
 def _day(d):
     return datetime.date.fromisoformat(d["period"])
+
+
+def _active_run(tokens, daily):
+    """Consecutive calendar days with tokens, ending on the newest day.
+
+    Uses the ledger's carried `records` (scripts/daily_records.py) when they
+    reach the newest day, since the daily window alone stops at 35 days. The
+    scanner omits idle days, so a missing date breaks the run."""
+    newest = _day(daily[-1])
+    rec = tokens.get("records") or {}
+    if rec.get("streakEnd") == newest.isoformat() and rec.get("streakStart"):
+        run = (newest - datetime.date.fromisoformat(rec["streakStart"])).days + 1
+        return f"{run} days" if rec.get("streakComplete", True) else f"{run}+ days"
+    active = {d["period"] for d in daily if d["totalTokens"] > 0}
+    run, day = 0, newest
+    while day.isoformat() in active:
+        run += 1
+        day -= datetime.timedelta(days=1)
+    return f"{run}+ days" if day < _day(daily[0]) else f"{run} days"
 
 
 def extra_sections(tokens, colors):
@@ -145,12 +146,10 @@ def extra_sections(tokens, colors):
         busiest = max(daily, key=lambda d: d["totalTokens"])
         months = [m for m in tokens["monthly"] if m.get("totalTokens")]
         top_month = max(months, key=lambda m: m["totalTokens"]) if months else None
-        run = 0
-        for d in reversed(daily):
-            if d["totalTokens"] <= 0:
-                break
-            run += 1
-        run_label = f"{run}+ days" if run == len(daily) else f"{run} days"
+        run_label = _active_run(tokens, daily)
+        record = (tokens.get("records") or {}).get("busiestDay") or {}
+        if (record.get("totalTokens") or 0) > busiest["totalTokens"]:
+            busiest = record
 
         def draw_records(y):
             rows = [
@@ -215,13 +214,15 @@ def render(gh, tokens, target_h=None):
             f'font-size="10" fill="{t["muted"]}">{label}</text>'
         )
 
+    legend = FAMILIES + [OTHER]
+    legend_gap = 16 if len(legend) > 5 else 22
     lx = LEFT
-    for key, label, color in FAMILIES + [OTHER]:
+    for key, label, color in legend:
         parts.append(
             f'<rect x="{lx}" y="{chart_y + chart_h + 30}" width="9" height="9" rx="2" fill="{color}"/>'
             f'<text x="{lx + 14}" y="{chart_y + chart_h + 38}" font-size="10" fill="{t["fg"]}">{label}</text>'
         )
-        lx += 14 + len(label) * 7 + 22
+        lx += 14 + len(label) * 7 + legend_gap
 
     # ---- top models all-time (normalized → opus 4.7 vs 4.8 separate) ----
     model_tot = defaultdict(lambda: [0, 0, 0.0])
@@ -251,7 +252,7 @@ def render(gh, tokens, target_h=None):
         wfrac = 150 * output / top_max
         color = colors[family_of(name)]
         parts.append(
-            f'<text x="{LEFT}" y="{y + 9}" font-size="11" fill="{t["fg"]}">{esc(name[:23])}</text>'
+            f'<text x="{LEFT}" y="{y + 9}" font-size="11" fill="{t["fg"]}">{esc(format_model_label(name, 23))}</text>'
             f'<rect x="{LEFT + 172}" y="{y}" width="{max(wfrac, 2):.1f}" height="11" rx="3" fill="{color}" opacity="0.9"/>'
             f'<text x="{LEFT + 172 + max(wfrac, 2) + 8:.1f}" y="{y + 9}" font-size="10" '
             f'fill="{t["muted"]}">{compact(output)} out · {compact(traffic)} traffic</text>'
@@ -285,7 +286,8 @@ def render(gh, tokens, target_h=None):
     cx, cy = LEFT, oc_y
     chip_h, chip_gap = 21, 7
     for name in oc_models:
-        short = name.split("/")[-1]
+        raw_short = name.split("/")[-1]
+        short = format_model_label(raw_short, 28) if family_of(name) == "gemini" else raw_short
         tok = model_tot.get(name, [0, 0, 0])[0]
         label = f"{short} · {compact(tok)}" if tok else short
         cw = round(len(label) * 6.3) + 18
@@ -324,6 +326,9 @@ def render(gh, tokens, target_h=None):
         )
 
     peak = max(tokens["daily"], key=lambda d: d["totalTokens"], default=None)
+    record = (tokens.get("records") or {}).get("busiestDay") or {}
+    if peak is not None and (record.get("totalTokens") or 0) > peak["totalTokens"]:
+        peak = record
     cache_pct = 100 * totals["cacheReadTokens"] / totals["totalTokens"]
     # If the receipt next door is naturally taller, anchor the footer lower
     # so both cards end up the same height.

@@ -34,6 +34,8 @@ jobs:
           python scripts/test_model_pricing.py
           python scripts/test_cachebust_readme.py
           python scripts/test_publish_readme.py
+          python scripts/test_model_names.py
+          python scripts/test_daily_records.py
 
       - name: Render cards
         env:
