@@ -263,7 +263,7 @@ if [ "$COUNTER_IS_TURBOTOKENS" = "1" ]; then
   mkdir -p "$TMP/grok-excluded"
   run_scan monthly "$LOCAL/monthly.json" '{"monthly":[]}' \
     env GROK_HOME="$TMP/grok-excluded" "${COUNTER[@]}" monthly --json --offline --timezone UTC --by-agent
-  python3 "$REPO_DIR/scripts/validate_monthly_scope.py" "$LOCAL/monthly.json"
+  python3 "$REPO_DIR/scripts/project_native_agents.py" "$LOCAL/monthly.json"
 else
   run_scan monthly "$LOCAL/monthly.json" '{"monthly":[]}' \
     "${COUNTER[@]}" monthly --json --offline --timezone UTC
@@ -279,6 +279,12 @@ if [ "$COUNTER_IS_TURBOTOKENS" = "1" ] && "${COUNTER[@]}" --help 2>/dev/null | g
   COUNTED_AGENTS="$COUNTED_AGENTS muse"
 fi
 for agent in $COUNTED_AGENTS; do
+  # The temporary directory is new on every run. Only a validated, complete
+  # native monthly report can have supplied this file already.
+  if [ "$COUNTER_IS_TURBOTOKENS" = "1" ] && [ -s "$LOCAL/agent-$agent.json" ]; then
+    echo "agent-$agent from monthly" >> "$SCAN_TIMES"
+    continue
+  fi
   run_scan "agent-$agent" "$LOCAL/agent-$agent.json" '{"monthly":[],"totals":{}}' \
     "${COUNTER[@]}" "$agent" monthly --json --offline --breakdown
 done
