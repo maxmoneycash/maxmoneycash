@@ -54,11 +54,25 @@ class DailyRecordsTest(unittest.TestCase):
         rec = daily_records.update(old, window("2026-12-19", 36))
         self.assertEqual(rec["busiestDay"]["period"], "2026-09-01")
 
-    def test_busiest_day_inside_the_window_is_reread(self):
-        # A record set while the day was still in progress must not freeze.
+    def test_busiest_day_is_never_lowered_by_a_short_scan(self):
         old = {"busiestDay": {"period": "2026-12-19", "totalTokens": 10**12}}
         rec = daily_records.update(old, window("2026-12-19", 36))
-        self.assertEqual(rec["busiestDay"], {"period": "2026-12-19", "totalTokens": 1_035})
+        self.assertEqual(rec["busiestDay"], {"period": "2026-12-19", "totalTokens": 10**12})
+
+    def test_idle_days_at_the_window_start_do_not_make_a_floor(self):
+        rows = window("2026-12-19", 33)  # Nov 17..Dec 19; Nov 14-16 idle, so omitted
+        rec = daily_records.update(None, rows)
+        self.assertEqual(rec["streakStart"], "2026-11-17")
+        self.assertTrue(rec["streakComplete"])
+
+    def test_malformed_previous_records_rebuild_from_the_window(self):
+        import tempfile, json as _json
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = pathlib.Path(tmp)
+            (tmp / "published.json").write_text(_json.dumps({"records": {"streakStart": "junk", "streakEnd": "2026-12-19"}}))
+            (tmp / "built.json").write_text(_json.dumps({"daily": window("2026-12-19", 10)}))
+            daily_records.main(tmp / "published.json", tmp / "built.json")
+            self.assertEqual(_json.loads((tmp / "built.json").read_text())["records"]["streakStart"], "2026-12-10")
 
     def test_main_uses_the_seed_only_without_published_records(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -79,6 +93,16 @@ class DailyRecordsTest(unittest.TestCase):
             daily_records.main(tmp / "published.json", tmp / "built.json", tmp / "seed.json")
             out = json.loads((tmp / "built.json").read_text())
             self.assertEqual(out["records"]["streakStart"], "2026-11-14")  # not the seed
+
+
+class FitListTest(unittest.TestCase):
+    def test_long_agent_lists_end_in_a_count(self):
+        import render_neofetch
+        names = ["claude", "codex", "muse", "grok", "antigravity", "gemini", "cursor"]
+        text = render_neofetch.fit_list(names, " / ", 58)
+        self.assertLessEqual(len(text), 58)
+        self.assertTrue(text.endswith("+1"))
+        self.assertEqual(render_neofetch.fit_list(names[:3], " / ", 58), "claude / codex / muse")
 
 
 class ActiveRunLabelTest(unittest.TestCase):
