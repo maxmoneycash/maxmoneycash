@@ -30,6 +30,15 @@ ENGINE_NAMES = {
 }
 
 
+def fit_list(names, sep, limit):
+    """Join names, ending in '+N' instead of running off the card."""
+    for keep in range(len(names), 0, -1):
+        text = sep.join(names[:keep]) + (f"{sep}+{len(names) - keep}" if keep < len(names) else "")
+        if len(text) <= limit:
+            return text
+    return names[0][:limit] if names else ""
+
+
 def host_line(host):
     """'macOS 26.6 arm64 (Darwin 25.6)' from the scanning Mac."""
     if not isinstance(host, dict) or not str(host.get("os", "")).startswith("macOS"):
@@ -111,14 +120,14 @@ def render(gh, tokens):
         ("Uptime", f"{uptime} on GitHub"),
         ("Packages", f"{user['public_repos']} repos (gh), {gh['stars']} stars"),
         ("Shell", f"zsh + {len(active)} agent{'' if len(active) == 1 else 's'} active in the last 30 days"),
-        ("Agents", " / ".join(active) or " / ".join(ranked)),
+        ("Agents", fit_list(active or ranked, " / ", 58)),
         ("CPU", engine(ranked[0]) if ranked else "-"),
         ("GPU", engine(ranked[1]) if len(ranked) > 1 else "-"),
         ("Memory", f"{compact(totals['cacheReadTokens'])} cache-read tokens"),
         ("Disk", f"{compact(totals['totalTokens'])} tokens all-time"),
         ("Battery", f"{money(spend)} {'adjusted' if adjusted else 'estimated'} value, still at 100%"),
     ]
-    prompt_agents = ",".join(active or ranked)
+    prompt_agents = fit_list(active or ranked, ",", 64)
 
     rows = [
         f'<text x="{info_x}" y="{info_y}" font-size="14" font-weight="700" '

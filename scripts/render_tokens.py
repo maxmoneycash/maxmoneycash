@@ -326,9 +326,6 @@ def render(gh, tokens, target_h=None):
         )
 
     peak = max(tokens["daily"], key=lambda d: d["totalTokens"], default=None)
-    record = (tokens.get("records") or {}).get("busiestDay") or {}
-    if peak is not None and (record.get("totalTokens") or 0) > peak["totalTokens"]:
-        peak = record
     cache_pct = 100 * totals["cacheReadTokens"] / totals["totalTokens"]
     # If the receipt next door is naturally taller, anchor the footer lower
     # so both cards end up the same height.

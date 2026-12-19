@@ -27,6 +27,8 @@ def vendor(model):
     if family != "other":
         return family
     name = re.sub(r"^cursor-", "", normalize(model).lower().split("/")[-1])
+    if re.fullmatch(r"o\d+(?:-.*)?", name):
+        return "gpt"
     return re.split(r"[-.\d]", name)[0] or "other"
 
 

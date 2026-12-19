@@ -20,6 +20,7 @@ import os
 import sys
 
 DAY = datetime.timedelta(days=1)
+WINDOW = datetime.timedelta(days=35)
 
 
 def _date(value):
@@ -37,7 +38,10 @@ def update(previous, daily):
         return previous or None
     active = {d["period"]: d["totalTokens"] for d in rows}
     window = sorted(d["period"] for d in daily if len(str(d.get("period", ""))) == 10)
-    first, newest = _date(window[0]), _date(rows[-1]["period"])
+    newest = _date(rows[-1]["period"])
+    # The scanner omits idle days, so the oldest row can be later than the
+    # scan's start (collect_tokens.sh: --since 35 days ago).
+    first = min(_date(window[0]), newest - WINDOW)
 
     day = newest
     while day >= first and active.get(day.isoformat(), 0) > 0:
@@ -56,9 +60,9 @@ def update(previous, daily):
     best_period = max(active, key=lambda p: (active[p], p))
     busiest = {"period": best_period, "totalTokens": active[best_period]}
     old = previous.get("busiestDay") or {}
-    # A previous record inside the window is re-read from the window, so a
-    # day still in progress can't freeze a partial count.
-    if old.get("period") and old["period"] not in active and (old.get("totalTokens") or 0) > busiest["totalTokens"]:
+    # Never lower a record: a short scan (cloud fallback, offloaded logs)
+    # must not erase a bigger day. A day still in progress only grows.
+    if old.get("period") and (old.get("totalTokens") or 0) > busiest["totalTokens"]:
         busiest = {"period": old["period"], "totalTokens": old["totalTokens"]}
 
     return {
@@ -85,7 +89,11 @@ def main(published_path, built_path, seed_path=None):
             previous = None
     with open(built_path) as f:
         built = json.load(f)
-    records = update(previous, built.get("daily") or [])
+    try:
+        records = update(previous, built.get("daily") or [])
+    except (TypeError, ValueError, KeyError, AttributeError):
+        # Malformed stored records: rebuild from this window alone.
+        records = update(None, built.get("daily") or [])
     if records is None:
         return 0
     built["records"] = records
