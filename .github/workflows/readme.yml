@@ -33,6 +33,7 @@ jobs:
           python scripts/test_token_pipeline.py
           python scripts/test_model_pricing.py
           python scripts/test_cachebust_readme.py
+          python scripts/test_publish_readme.py
 
       - name: Render cards
         env:
@@ -50,28 +51,11 @@ jobs:
           sudo apt-get install -y -qq librsvg2-bin fonts-jetbrains-mono >/dev/null
           rsvg-convert -w 1200 assets/wrapped.svg -o assets/wrapped.png
 
-      - name: Cache-bust README image URLs
+      - name: Publish the render and its matching README together
+        if: github.ref == 'refs/heads/main'
         env:
           README_CACHE_VER: ${{ github.run_id }}
-        run: python scripts/cachebust_readme.py
-
-      - name: Commit and push
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          # render_holdings.py rewrites the README holdings block in addition to
-          # the assets/ SVGs, so both must be staged.
-          git add assets/ README.md
-          if git diff --cached --quiet; then
-            echo "no changes"
-            exit 0
-          fi
-          git commit -m "chore: render README cards"
-          for i in 1 2 3 4 5; do
-            git fetch origin main
-            # --autostash lets us recover if another push (e.g. token stats)
-            # lands between commit and push, mirroring scripts/collect_tokens.sh.
-            git rebase -X theirs --autostash origin/main && git push && break
-            git rebase --abort 2>/dev/null || true
-            sleep 5
-          done
+          bash scripts/publish_readme.sh

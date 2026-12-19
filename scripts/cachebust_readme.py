@@ -6,9 +6,8 @@ keeps serving the stale copy — so generated assets and live commits.sh badges 
 look frozen even though their source updated. A token that changes each hourly
 render gives camo a new URL and forces a re-fetch.
 
-Run after all README rewrites (update_readme.py / render_holdings.py) and before
-the commit. Version token comes from $README_CACHE_VER (the Action passes the run
-id); falls back to data/tokens.json's generated_at so local runs are deterministic.
+Run after rendering the assets. The Action supplies their immutable commit
+and a run ID. Local runs default to data/tokens.json's generated_at.
 """
 from __future__ import annotations
 
@@ -24,6 +23,19 @@ ASSET_PATTERN = re.compile(
     r"(assets/[^)?\"'\s]+\.(?:svg|png|jpg))(?:\?v=[^)?\"'\s]+)?"
 )
 LIVE_BADGE_PATTERN = re.compile(r"https://commits\.sh/api/badge\?[^\"'\s<>]+")
+
+
+def pin_token_cards(text: str, repository: str, commit: str) -> str:
+    """Point the token cards at one render, even while raw main is cached."""
+    if not re.fullmatch(r"[\w.-]+/[\w.-]+", repository) or not re.fullmatch(r"[0-9a-f]{40}", commit):
+        raise ValueError("Expected an owner/repository and a full asset commit ID")
+    root = f"https://raw.githubusercontent.com/{repository}/"
+    pattern = re.compile(
+        r"""(\b(?:src|srcset|href)=["'])"""
+        rf"(?:\./|{re.escape(root)}(?:main|[0-9a-f]{{40}})/)"
+        r"""(assets/(?:neofetch\.svg|tokens-(?:row|stack)\.svg|wrapped\.(?:png|svg)))(?=\?v=|["'])"""
+    )
+    return pattern.sub(lambda m: f"{m[1]}{root}{commit}/{m[2]}", text)
 
 
 def stamp_image_versions(text: str, version: str) -> tuple[str, int]:
@@ -48,6 +60,10 @@ def main() -> None:
 
     text = README.read_text()
     new_text, count = stamp_image_versions(text, version)
+    if "README_ASSET_COMMIT" in os.environ:
+        new_text = pin_token_cards(
+            new_text, os.environ["GITHUB_REPOSITORY"], os.environ["README_ASSET_COMMIT"]
+        )
 
     if new_text != text:
         README.write_text(new_text)

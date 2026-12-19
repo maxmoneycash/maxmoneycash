@@ -10,6 +10,17 @@ Turbo Tokens supplies the agent, model and period breakdowns from
 public report is unavailable, the workflow stops before publishing so the
 last successfully rendered cards stay in place.
 
+The renderer commits changed assets first, then points the header, desktop
+and mobile receipts, Wrapped SVG and PNG download at that commit. Both
+commits go to GitHub in one push. A new query string alone can fetch old
+bytes while the raw `main` URL is cached. The live commits.sh badges keep
+their run-specific query strings.
+
+If another scan or script change reaches GitHub first, its workflow
+publishes the newer render. The publisher never rebases a stamped link.
+An unrelated concurrent edit leaves the remote untouched and reports a
+failed publication. The next scheduled render can use the updated README.
+
 | Layer | Trigger | Covers |
 |---|---|---|
 | **Per-session hook** | Claude Code `SessionEnd` | Updates right after each coding session — the work you just did |
