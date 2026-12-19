@@ -1928,6 +1928,93 @@ class TokenPipelineTests(unittest.TestCase):
             self.assertIn("guard accepts", result.stdout, result.stdout + result.stderr)
             self.assertNotIn("agent total dropped", result.stdout)
 
+    def test_collection_uses_the_time_of_the_first_read_and_refuses_a_suspended_scan(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            box = CollectorSandbox(tmp, stale_ledger(total=1_000))
+            fake = self.fake_counter(box, codex_fails=False)
+            # Simulate wall time passing during a successful scan. Only the
+            # collector's start time is stubbed. The real clock is unchanged.
+            dates = box.home / ".bun/bin"
+            dates.mkdir(parents=True)
+            stub = dates / "date"
+            stub.write_text('#!/bin/sh\nif [ "$*" = "-u +%Y-%m-%dT%H:%M:%SZ" ]; then\n'
+                            '  echo "$FIXTURE_START"\nelse\n  exec /bin/date "$@"\nfi\n')
+            stub.chmod(0o755)
+            before = box.digest("tokens.json")
+            now = datetime.datetime.now(datetime.timezone.utc)
+            for seconds in (83_654, -600, 30):
+                with self.subTest(seconds=seconds):
+                    started = (now - datetime.timedelta(seconds=seconds)).strftime("%Y-%m-%dT%H:%M:%SZ")
+                    audit = box.tmp / f"audit-{seconds}"
+                    result = box.run(CCUSAGE=str(fake), FIXTURE_START=started,
+                                     TOKENSTATS_AUDIT_DIR=str(audit))
+                    candidate = audit / "tokens.json"
+                    if seconds == 30:
+                        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                        self.assertEqual(json.loads(candidate.read_text())["generated_at"], started)
+                    else:
+                        self.assertNotEqual(result.returncode, 0, result.stdout)
+                        self.assertIn("scan start", result.stderr)
+                        self.assertFalse(candidate.exists())
+                    self.assertEqual(box.digest("tokens.json"), before)
+                    self.assertEqual(box.intercepted(), [])
+
+    def test_standalone_rebuild_keeps_the_monthly_export_time(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = pathlib.Path(tmp)
+            write_scan(directory, {"claude": {"2026-10": {"model": (8, 9, 1, 2)}}}, {})
+            timestamp = self.NOW.timestamp()
+            os.utime(directory / "monthly.json", (timestamp, timestamp))
+            ledger = build_ledger(directory)
+            self.assertEqual(ledger["generated_at"], self.NOW.strftime("%Y-%m-%dT%H:%M:%SZ"))
+            self.assertEqual(ledger["totals"]["totalTokens"], 20)
+            self.assertIsNotNone(reconcile.stale_reason(ledger, self.NOW + datetime.timedelta(hours=24)))
+
+    def test_standalone_rebuild_can_be_compared_with_only_one_active_agent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = pathlib.Path(tmp)
+            write_scan(directory, {"claude": {"2026-10": {"model": (8, 9, 1, 2)}}}, {})
+            ledger = build_ledger(directory)
+            tokens = reconcile.build_payload(ledger)["tokens"]
+            self.assertEqual(tokens["total"], 20)
+            self.assertEqual(tokens["apps_used"], 1)
+            self.assertEqual(tokens["by_agent"], [{"name": "claude", "tokens": 20}])
+            ledger["agents"]["grokbot"] = {"totals": {"totalTokens": 0, "totalCost": 0.07}}
+            self.assertIn({"name": "grokbot", "tokens": 0}, reconcile.build_payload(ledger)["tokens"]["by_agent"])
+            for invalid in ({}, {"totalTokens": -1}, {"totalTokens": True}):
+                ledger["agents"]["claude"]["totals"] = invalid
+                with self.assertRaisesRegex(ValueError, "invalid total for agent claude"):
+                    reconcile.build_payload(ledger)
+
+    def test_incomplete_reconcile_payload_stops_before_keychain_or_post(self):
+        with patch.object(reconcile, "build_payload", side_effect=ValueError("invalid agent")):
+            code, server, reads, out = self.run_reconcile(2_000_000)
+        self.assertEqual((code, server.posts, reads), (2, [], []), out)
+        self.assertIn("REFUSED", out)
+
+    def test_monthly_reader_returning_success_after_deadline_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            box = CollectorSandbox(tmp, stale_ledger(total=1_000))
+            fake = self.fake_counter(box, codex_fails=False)
+            tools = box.home / ".bun/bin"
+            tools.mkdir(parents=True)
+            timeout = tools / "timeout"
+            # The external timer paused during sleep and the reader returned 0.
+            timeout.write_text('#!/bin/sh\nshift\nsleep 2\nexec "$@"\n')
+            timeout.chmod(0o755)
+            audit = box.tmp / "audit"
+            before = box.digest("tokens.json")
+            for limit in ("1", "1s", "1.0"):
+                with self.subTest(limit=limit):
+                    result = box.run(CCUSAGE=str(fake), TOKENSTATS_SCAN_TIMEOUT=limit,
+                                     TOKENSTATS_AUDIT_DIR=str(audit))
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("monthly timed out", result.stdout)
+                    self.assertNotIn("1ss", result.stdout)
+                    self.assertFalse((audit / "tokens.json").exists())
+                    self.assertEqual(box.digest("tokens.json"), before)
+                    self.assertEqual(box.intercepted(), [])
+
     def test_strict_pricing_keeps_published_ledger_when_a_month_is_repriced(self):
         with tempfile.TemporaryDirectory() as tmp:
             box = CollectorSandbox(tmp, stale_ledger(total=1_000))
@@ -2213,7 +2300,7 @@ class TokenPipelineTests(unittest.TestCase):
     NOW = datetime.datetime(2026, 10, 18, 12, 0, tzinfo=datetime.timezone.utc)
 
     def run_reconcile(self, server_total, ledger_age_hours=0.25, extra=(),
-                      ledger_flag=False, ledger_total=1_000_000, by_model=None):
+                      ledger_flag=False, ledger_total=1_000_000, by_model=None, clock=None):
         """Run main() against a temp ledger with curl and the Keychain mocked.
         The temp file stands in for data/tokens.json (reconcile.LEDGER) unless
         ledger_flag passes it with --ledger instead."""
@@ -2246,7 +2333,7 @@ class TokenPipelineTests(unittest.TestCase):
             out = io.StringIO()
             try:
                 with contextlib.redirect_stdout(out):
-                    code = reconcile.main(argv, now=self.NOW)
+                    code = reconcile.main(argv, clock=clock or (lambda: self.NOW))
             finally:
                 reconcile._curl, reconcile.keychain_token, reconcile.LEDGER = saved
         return code, server, keychain_reads, out.getvalue()
@@ -2279,6 +2366,39 @@ class TokenPipelineTests(unittest.TestCase):
         self.assertEqual(server.calls, [])
         self.assertEqual(keychain_reads, [])
         self.assertIn("REFUSED", out)
+
+    def test_reconcile_rechecks_time_after_waits_before_adjusting_the_server(self):
+        for pause_at in ("server read", "keychain"):
+            for server_total in (950_000, 2_000_000):
+                with self.subTest(pause_at=pause_at, server_total=server_total):
+                    resumed = self.NOW + datetime.timedelta(hours=23)
+                    times = iter([self.NOW, resumed if pause_at == "server read" else self.NOW, resumed])
+                    code, server, reads, out = self.run_reconcile(
+                        server_total, extra=["--force"], clock=lambda: next(times))
+                    self.assertEqual(code, 2, out)
+                    self.assertIn("REFUSED", out)
+                    self.assertEqual(server.posts, [])
+                    self.assertEqual(len(reads), int(pause_at == "keychain"))
+
+    def test_comparison_expires_even_while_a_ledger_is_still_fresh(self):
+        for seconds in (-1, 90, 91):
+            with self.subTest(seconds=seconds):
+                times = iter([self.NOW, self.NOW, self.NOW + datetime.timedelta(seconds=seconds)])
+                code, server, _, out = self.run_reconcile(2_000_000, clock=lambda: next(times))
+                self.assertEqual(code, 0 if seconds == 90 else 2, out)
+                self.assertEqual(len(server.posts), int(seconds == 90))
+
+    def test_reconcile_refuses_a_backwards_step_between_checks_and_expired_dry_runs(self):
+        for server_total in (950_000, 2_000_000):
+            times = iter(self.NOW + datetime.timedelta(seconds=n) for n in (0, 2, 1))
+            code, server, _, out = self.run_reconcile(server_total, clock=lambda: next(times))
+            self.assertEqual((code, server.posts), (2, []), out)
+        for extra in ([], ["--dry-run"]):
+            times = iter([self.NOW, self.NOW + datetime.timedelta(seconds=91)])
+            code, server, reads, out = self.run_reconcile(
+                2_000_000 if extra else 1_000_000, extra=extra, clock=lambda: next(times))
+            self.assertEqual((code, server.posts, reads), (2, [], []), out)
+            self.assertNotIn("WOULD POST", out)
 
     def test_reconcile_lowers_production_only_at_the_inflation_floor(self):
         code, server, _, out = self.run_reconcile(2_000_000)

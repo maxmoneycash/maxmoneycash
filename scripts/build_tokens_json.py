@@ -7,7 +7,7 @@ scripts/kimi_true_usage.py's wire.jsonl parsing.
 Unified months/totals are then rebuilt so everything sums exactly.
 
 Usage: python3 build_tokens_json.py <dir with monthly.json daily.json
-agent-*.json codex-true.json kimi-true.json> [baseline.json ...]  → tokens.json
+agent-*.json codex-true.json kimi-true.json> [baseline.json ...] [--scan-start UTC] → tokens.json
 on stdout.
 
 Each optional baseline is a frozen slice of usage whose raw logs no longer
@@ -20,13 +20,15 @@ A baseline's "label" names its sources[] row (default "cloud-baseline").
 A missing baseline file is skipped; the collector's monotonic guard then
 refuses the smaller total.
 """
-import datetime
+import argparse
 import copy
+import datetime
 import json
 import pathlib
 import sys
 
 from model_pricing import reference_cost
+from reconcile_server import stale_reason
 from token_accounting import COMPONENTS, floor_total_tokens
 
 
@@ -305,7 +307,18 @@ def corrected_months(unified, agents_raw, codex_true, kimi_true):
 
 
 def main():
-    d = pathlib.Path(sys.argv[1])
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("directory", type=pathlib.Path)
+    parser.add_argument("baselines", nargs="*")
+    parser.add_argument("--scan-start", help="UTC time when the first scanner began")
+    args = parser.parse_args()
+    d = args.directory
+    # A direct rebuild can also be used to examine old exports. Retain
+    # the monthly file's age instead of stamping archived usage as current.
+    generated_at = args.scan_start
+    if generated_at is None:
+        mtime = (d / "monthly.json").stat().st_mtime
+        generated_at = datetime.datetime.fromtimestamp(mtime, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     unified = load(d, "monthly.json")
     daily = load(d, "daily.json")
     for day in daily["daily"]:
@@ -403,7 +416,7 @@ def main():
     #     raw logs on every run; these slices have no raw logs left, so they
     #     are added back verbatim. ---
     baselines = []
-    for path in sys.argv[2:]:
+    for path in args.baselines:
         try:
             with open(path) as fh:
                 loaded = json.load(fh)
@@ -546,10 +559,14 @@ def main():
         if isinstance(source.get("totals"), dict):
             floor_total_tokens(source["totals"])
 
+    # A suspended collector can finish many hours after its first input was
+    # read. Carry the oldest read time through publication and reconciliation.
+    now = datetime.datetime.now(datetime.timezone.utc)
+    reason = stale_reason({"generated_at": generated_at}, now)
+    if args.scan_start is not None and reason:
+        sys.exit(f"Refusing scan start time: {reason}")
     out = {
-        "generated_at": datetime.datetime.now(datetime.timezone.utc)
-        .isoformat(timespec="seconds")
-        .replace("+00:00", "Z"),
+        "generated_at": generated_at,
         "totals": totals,
         "monthly": monthly,
         "daily": daily["daily"],

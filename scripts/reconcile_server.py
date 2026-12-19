@@ -59,6 +59,9 @@ LOWER_RATIO = 1.10
 # with the ledger's rows, without ever lowering the total.
 MODEL_DRIFT_RATIO = 1.10
 MAX_LEDGER_AGE = datetime.timedelta(hours=2)
+# A read can finish after its network timeout if the host hibernates.
+# Do not adjust balances based on a comparison suspended across that gap.
+MAX_COMPARISON_AGE = datetime.timedelta(seconds=90)
 MAX_MODEL_ROWS = 128
 
 
@@ -108,6 +111,17 @@ def model_ratio(tokens, total):
 
 def build_payload(ledger):
     totals = ledger["totals"]
+    by_agent = []
+    for name, agent in ledger.get("agents", {}).items():
+        # A standalone export may have no report at all for optional agents.
+        # Preserve explicit zeros (including tokenless charges), but never
+        # substitute zero when a populated report lost its token total.
+        if agent.get("totals") == {} and agent.get("monthly", []) == []:
+            continue
+        count = (agent.get("totals") or {}).get("totalTokens")
+        if type(count) is not int or count < 0:
+            raise ValueError(f"invalid total for agent {name}")
+        by_agent.append({"name": name, "tokens": count})
     agg = defaultdict(lambda: {"in": 0, "out": 0, "cacheRead": 0, "cacheWrite": 0, "cost": 0.0})
     for month in ledger["monthly"]:
         for row in month.get("modelBreakdowns", []):
@@ -132,14 +146,10 @@ def build_payload(ledger):
             "output_total": totals["outputTokens"],
             "cache_read_total": totals["cacheReadTokens"],
             "cache_write_total": totals["cacheCreationTokens"],
-            "apps_used": len(ledger.get("agents", {})),
+            "apps_used": len(by_agent),
             "models_used": len(agg),
             "by_model": by_model,
-            "by_agent": sorted(
-                ({"name": n, "tokens": a["totals"]["totalTokens"]}
-                 for n, a in ledger.get("agents", {}).items()),
-                key=lambda r: -r["tokens"],
-            ),
+            "by_agent": sorted(by_agent, key=lambda r: -r["tokens"]),
         },
     }
 
@@ -216,7 +226,11 @@ def payload_summary(payload):
             f"models={t['models_used']} apps={t['apps_used']}")
 
 
-def main(argv=None, now=None):
+def utc_now():
+    return datetime.datetime.now(datetime.timezone.utc)
+
+
+def main(argv=None, now=None, *, clock=utc_now):
     ap = argparse.ArgumentParser(description="commits.sh server drift check")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--force", action="store_true")
@@ -232,16 +246,24 @@ def main(argv=None, now=None):
         if not dry:
             print("reconcile: --ledger audits only; running as --dry-run")
         dry = True
-    now = now or datetime.datetime.now(datetime.timezone.utc)
-
     ledger = json.loads(pathlib.Path(ledger_path).read_text())
     raw_audited = (ledger.get("totals") or {}).get("totalTokens")
     audited = usable_total(raw_audited)
-    reason = stale_reason(ledger, now)
-    if reason is None and audited is None:
-        reason = f"ledger total {raw_audited!r} is not a positive token count"
-    if reason:
-        print(f"reconcile: REFUSED, not posting: {reason}")
+    started = now or clock()
+
+    def expired(at, previous):
+        # Network and Keychain calls can resume long after the Mac slept.
+        reason = stale_reason(ledger, at)
+        if not reason and (at < previous or at - started > MAX_COMPARISON_AGE):
+            reason = "server comparison expired or clock moved backwards"
+        if reason:
+            print(f"reconcile: REFUSED, not posting: {reason}")
+        return reason is not None
+
+    if expired(started, started):
+        return 2
+    if audited is None:
+        print(f"reconcile: REFUSED, not posting: ledger total {raw_audited!r} is not a positive token count")
         return 2
 
     try:
@@ -250,6 +272,9 @@ def main(argv=None, now=None):
     except Exception as exc:
         print(f"reconcile: server unreachable ({exc}); skipping")
         return 1
+    observed = now or clock()
+    if expired(observed, started):
+        return 2
     current = usable_total(raw_current)
     if current is None:
         print(f"reconcile: REFUSED, not posting: server total {raw_current!r} "
@@ -263,7 +288,11 @@ def main(argv=None, now=None):
         print(f"reconcile: nothing to do ({why})")
         return 0
 
-    payload = build_payload(ledger)
+    try:
+        payload = build_payload(ledger)
+    except (KeyError, TypeError, ValueError, AttributeError) as exc:
+        print(f"reconcile: REFUSED, not posting: invalid ledger ({exc})")
+        return 2
     verb = "raise" if action == "raise" else "lower"
     if dry:
         print(f"reconcile: dry run; WOULD POST a reconcile to {verb} production "
@@ -278,6 +307,8 @@ def main(argv=None, now=None):
     if not token:
         print(f"reconcile: {verb} needed ({why}) but no Keychain token (service cm-ingest-token)")
         return 1
+    if expired(now or clock(), observed):
+        return 2
     print(f"reconcile: posting to {verb} production ({why})")
     body = _curl([
         "-X", "POST", f"{API}/api/ingest",

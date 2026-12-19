@@ -39,6 +39,28 @@ cd "$REPO_DIR"
 # and the drift check refused the stale ledger; a 900 s run finished every scan
 # in under 3 minutes. Still a hard bound on a wedged scan.
 SCAN_TIMEOUT_SEC="${TOKENSTATS_SCAN_TIMEOUT:-900}"
+# The timer also accepts fractional durations and unit suffixes. Compare
+# elapsed whole seconds against the same limit after the command returns.
+WALL_TIMEOUT="$SCAN_TIMEOUT_SEC"
+if ! [[ "$WALL_TIMEOUT" =~ ^[0-9]+$ ]]; then
+  WALL_TIMEOUT=$(python3 - "$SCAN_TIMEOUT_SEC" <<'PY'
+from decimal import Decimal
+import re
+import sys
+
+match = re.fullmatch(r"([0-9]+(?:\.[0-9]*)?|\.[0-9]+)([smhd]?)", sys.argv[1])
+if not match:
+    sys.exit("Invalid TOKENSTATS_SCAN_TIMEOUT duration")
+seconds = Decimal(match[1]) * {"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400}[match[2]]
+print(int(seconds) if seconds else -1)
+PY
+  )
+elif [ "$WALL_TIMEOUT" -eq 0 ]; then
+  WALL_TIMEOUT=-1
+fi
+over_deadline() {
+  [ "$1" -lt 0 ] || { [ "$WALL_TIMEOUT" -ge 0 ] && [ "$1" -gt "$WALL_TIMEOUT" ]; }
+}
 if command -v timeout >/dev/null 2>&1; then
   SCAN_TIMEOUT="timeout $SCAN_TIMEOUT_SEC"
 elif command -v gtimeout >/dev/null 2>&1; then
@@ -182,6 +204,11 @@ run_scan() {
   shift 3
   $SCAN_TIMEOUT "$@" > "$out" 2>>"$SCAN_LOG" || rc=$?
   took=$((SECONDS - started))
+  # On this Mac a hibernating reader returned success after 83,654 wall
+  # seconds despite a 900-second timeout. Check elapsed time on return too.
+  if [ "$rc" -eq 0 ] && over_deadline "$took"; then
+    rc=124
+  fi
   if [ "$rc" -eq 0 ] && [ ! -s "$out" ]; then
     log "WARNING: $name produced no report"
     rc=1
@@ -192,7 +219,9 @@ run_scan() {
   fi
   echo "$fallback" > "$out"
   if [ "$rc" -eq 124 ]; then
-    log "WARNING: $name timed out after ${took}s (limit ${SCAN_TIMEOUT_SEC}s); empty fallback"
+    local limit="$SCAN_TIMEOUT_SEC"
+    case "$limit" in *[smhd]) ;; *) limit="${limit}s" ;; esac
+    log "WARNING: $name timed out after ${took}s (limit $limit); empty fallback"
   else
     log "WARNING: $name failed (exit $rc) after ${took}s; empty fallback"
   fi
@@ -229,6 +258,7 @@ fi
 # native Grok out of this one monthly scan so those events enter exactly once.
 # The override belongs only to this command: daily activity and the durable
 # parser still use the real Grok home, and cloud scans retain their own scope.
+SCAN_STARTED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 if [ "$COUNTER_IS_TURBOTOKENS" = "1" ]; then
   mkdir -p "$TMP/grok-excluded"
   run_scan monthly "$LOCAL/monthly.json" '{"monthly":[]}' \
@@ -289,6 +319,7 @@ run_scan grok-true "$LOCAL/grok-true.json" "$EMPTY_TRUE" \
     if [ "$rc" = "0" ] && [ ! -s "$LOCAL/cursor.json" ]; then rc=empty; fi
   fi
   took=$((SECONDS - started))
+  if [ "$rc" = "0" ] && over_deadline "$took"; then rc=124; fi
   if [ "$rc" = "0" ]; then
     python3 "$REPO_DIR/scripts/atomic_cache.py" "$LOCAL/cursor.json" "$CACHE_DIR/cursor-cache.json" 2>>"$SCAN_LOG" || rc=invalid-cache
   fi
@@ -378,7 +409,8 @@ PURGE_BASELINE="${TOKENSTATS_PURGE_BASELINE:-$REPO_DIR/data/local-purge-baseline
 if [ "$PURGE_BASELINE" != "none" ]; then
   BASELINES+=("$PURGE_BASELINE")
 fi
-python3 "$REPO_DIR/scripts/build_tokens_json.py" "$MERGED" "${BASELINES[@]}" > "$TMP/tokens.out"
+python3 "$REPO_DIR/scripts/build_tokens_json.py" "$MERGED" "${BASELINES[@]}" \
+  --scan-start "$SCAN_STARTED_AT" > "$TMP/tokens.out"
 # A failed daily scan (fallback: empty) must not publish an empty 30-day strip.
 if grep -q '^daily ' "$SCAN_FAILURES"; then
   CARRIED=$(python3 "$REPO_DIR/scripts/carry_daily.py" data/tokens.json "$TMP/tokens.out")
