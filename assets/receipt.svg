@@ -9,17 +9,17 @@
 <text x="280.0" y="102" text-anchor="middle" font-size="11" fill="#6b6256">AI COMPUTE STATEMENT</text>
 <text x="280.0" y="120" text-anchor="middle" font-size="11" fill="#6b6256">BILLING PERIOD: JUL 2025 — DEC 2026</text>
 <text x="280.0" y="140" text-anchor="middle" font-size="13" fill="#6b6256" xml:space="preserve">───────────────────────────────────</text>
-<g font-size="13"><text x="42" y="159" fill="#211c16">STATEMENT #</text><text x="518" y="159" text-anchor="end" fill="#211c16">MMC_20261221_A39E8B</text></g>
-<g font-size="13"><text x="42" y="178" fill="#211c16">ISSUED</text><text x="518" y="178" text-anchor="end" fill="#211c16">2026-12-21 05:58 UTC</text></g>
-<g font-size="13"><text x="42" y="197" fill="#211c16">DATA AS OF</text><text x="518" y="197" text-anchor="end" fill="#211c16">2026-12-21 05:57:26 UTC</text></g>
+<g font-size="13"><text x="42" y="159" fill="#211c16">STATEMENT #</text><text x="518" y="159" text-anchor="end" fill="#211c16">MMC_20261221_F9069F</text></g>
+<g font-size="13"><text x="42" y="178" fill="#211c16">ISSUED</text><text x="518" y="178" text-anchor="end" fill="#211c16">2026-12-21 06:24 UTC</text></g>
+<g font-size="13"><text x="42" y="197" fill="#211c16">DATA AS OF</text><text x="518" y="197" text-anchor="end" fill="#211c16">2026-12-21 06:20:27 UTC</text></g>
 <g font-size="13"><text x="42" y="216" fill="#211c16">BILLED TO</text><text x="518" y="216" text-anchor="end" fill="#211c16">MAX @MAXMONEYCASH</text></g>
-<g font-size="13"><text x="42" y="235" fill="#211c16">AGENT SCAN</text><text x="518" y="235" text-anchor="end" fill="#211c16">2026-12-21 03:30:23 UTC</text></g>
-<g font-size="13"><text x="42" y="254" fill="#211c16">SCANNED</text><text x="518" y="254" text-anchor="end" fill="#211c16">local 241.3B · cloud 17.3B</text></g>
+<g font-size="13"><text x="42" y="235" fill="#211c16">AGENT SCAN</text><text x="518" y="235" text-anchor="end" fill="#211c16">2026-12-21 06:14:11 UTC</text></g>
+<g font-size="13"><text x="42" y="254" fill="#211c16">SCANNED</text><text x="518" y="254" text-anchor="end" fill="#211c16">local 241.5B · cloud 17.3B</text></g>
 <text x="280.0" y="273" text-anchor="middle" font-size="13" fill="#211c16" xml:space="preserve">━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━</text>
 <g font-size="13" font-weight="700"><text x="42" y="292" fill="#211c16">ITEM</text><text x="518" y="292" text-anchor="end" fill="#211c16">TOKENS</text></g>
 <text x="280.0" y="311" text-anchor="middle" font-size="13" fill="#6b6256" xml:space="preserve">───────────────────────────────────</text>
-<g font-size="13"><text x="42" y="330" fill="#211c16">CLAUDE CODE</text><text x="518" y="330" text-anchor="end" fill="#211c16">169,558,694,507</text></g>
-<g font-size="13"><text x="42" y="349" fill="#211c16">  · OPUS 5.5</text><text x="518" y="349" text-anchor="end" fill="#211c16">109,735,260,013</text></g>
+<g font-size="13"><text x="42" y="330" fill="#211c16">CLAUDE CODE</text><text x="518" y="330" text-anchor="end" fill="#211c16">169,757,492,593</text></g>
+<g font-size="13"><text x="42" y="349" fill="#211c16">  · OPUS 5.5</text><text x="518" y="349" text-anchor="end" fill="#211c16">109,834,301,830</text></g>
 <g font-size="13"><text x="42" y="366" fill="#211c16">  · OPUS 4.8</text><text x="518" y="366" text-anchor="end" fill="#211c16">19,580,477,390</text></g>
 <g font-size="13"><text x="42" y="383" fill="#211c16">  · OPUS 5</text><text x="518" y="383" text-anchor="end" fill="#211c16">11,044,263,361</text></g>
 <g font-size="13"><text x="42" y="400" fill="#211c16">CODEX</text><text x="518" y="400" text-anchor="end" fill="#211c16">62,701,702,985</text></g>
@@ -31,14 +31,14 @@
 <g font-size="13"><text x="42" y="514" fill="#211c16">DROID</text><text x="518" y="514" text-anchor="end" fill="#211c16">1,012,880,228</text></g>
 <g font-size="13"><text x="42" y="533" fill="#211c16">HERMES CLOUD</text><text x="518" y="533" text-anchor="end" fill="#211c16">900,061,464</text></g>
 <g font-size="13"><text x="42" y="552" fill="#211c16">OPENCODE</text><text x="518" y="552" text-anchor="end" fill="#211c16">65,964,739</text></g>
-<g font-size="13"><text x="42" y="571" fill="#211c16">UNATTRIBUTED</text><text x="518" y="571" text-anchor="end" fill="#211c16">42,029,880,311</text></g>
+<g font-size="13"><text x="42" y="571" fill="#211c16">UNATTRIBUTED</text><text x="518" y="571" text-anchor="end" fill="#211c16">41,902,263,730</text></g>
 <text x="280.0" y="590" text-anchor="middle" font-size="13" fill="#6b6256" xml:space="preserve">───────────────────────────────────</text>
-<g font-size="13" font-weight="700"><text x="42" y="609" fill="#211c16">ALL-TIME TOTAL</text><text x="518" y="609" text-anchor="end" fill="#211c16">300,845,911,996 TOK</text></g>
+<g font-size="13" font-weight="700"><text x="42" y="609" fill="#211c16">ALL-TIME TOTAL</text><text x="518" y="609" text-anchor="end" fill="#211c16">300,917,093,501 TOK</text></g>
 <text x="280.0" y="628" text-anchor="middle" font-size="13" fill="#211c16" xml:space="preserve">━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━</text>
 <g font-size="13" font-weight="700"><text x="42" y="647" fill="#211c16">LEDGER</text><text x="518" y="647" text-anchor="end" fill="#211c16">READ vs WRITTEN</text></g>
 <text x="280.0" y="666" text-anchor="middle" font-size="13" fill="#6b6256" xml:space="preserve">───────────────────────────────────</text>
-<g font-size="13" font-weight="700"><text x="42" y="685" fill="#211c16">OUTPUT (WRITTEN)</text><text x="518" y="685" text-anchor="end" fill="#211c16">879,527,449</text></g>
-<g font-size="13"><text x="42" y="704" fill="#211c16">  · CLAUDE CODE</text><text x="518" y="704" text-anchor="end" fill="#211c16">470,324,029 (53%)</text></g>
+<g font-size="13" font-weight="700"><text x="42" y="685" fill="#211c16">OUTPUT (WRITTEN)</text><text x="518" y="685" text-anchor="end" fill="#211c16">879,640,167</text></g>
+<g font-size="13"><text x="42" y="704" fill="#211c16">  · CLAUDE CODE</text><text x="518" y="704" text-anchor="end" fill="#211c16">470,673,727 (54%)</text></g>
 <g font-size="13"><text x="42" y="721" fill="#211c16">  · CODEX</text><text x="518" y="721" text-anchor="end" fill="#211c16">186,693,725 (21%)</text></g>
 <g font-size="13"><text x="42" y="738" fill="#211c16">  · ANTIGRAVITY</text><text x="518" y="738" text-anchor="end" fill="#211c16">33,619,742 (4%)</text></g>
 <g font-size="13"><text x="42" y="755" fill="#211c16">  · CURSOR</text><text x="518" y="755" text-anchor="end" fill="#211c16">39,212,432 (4%)</text></g>
@@ -48,21 +48,21 @@
 <g font-size="13"><text x="42" y="823" fill="#211c16">  · DROID</text><text x="518" y="823" text-anchor="end" fill="#211c16">5,780,580 (&lt;1%)</text></g>
 <g font-size="13"><text x="42" y="840" fill="#211c16">  · HERMES CLOUD</text><text x="518" y="840" text-anchor="end" fill="#211c16">5,549,221 (&lt;1%)</text></g>
 <g font-size="13"><text x="42" y="857" fill="#211c16">  · OPENCODE</text><text x="518" y="857" text-anchor="end" fill="#211c16">580,553 (&lt;1%)</text></g>
-<g font-size="13"><text x="42" y="874" fill="#211c16">  · UNATTRIBUTED</text><text x="518" y="874" text-anchor="end" fill="#211c16">84,368,293 (10%)</text></g>
-<g font-size="13"><text x="42" y="891" fill="#6b6256">  ≈ NOVELS WRITTEN</text><text x="518" y="891" text-anchor="end" fill="#6b6256">7,329</text></g>
-<g font-size="13"><text x="42" y="911" fill="#211c16">FRESH INPUT (READ)</text><text x="518" y="911" text-anchor="end" fill="#211c16">3,332,156,733</text></g>
-<g font-size="13"><text x="42" y="930" fill="#211c16">CACHE WRITES</text><text x="518" y="930" text-anchor="end" fill="#211c16">2,794,540,844</text></g>
-<g font-size="13"><text x="42" y="949" fill="#211c16">CACHE READS</text><text x="518" y="949" text-anchor="end" fill="#211c16">293,817,629,137</text></g>
+<g font-size="13"><text x="42" y="874" fill="#211c16">  · UNATTRIBUTED</text><text x="518" y="874" text-anchor="end" fill="#211c16">84,131,313 (10%)</text></g>
+<g font-size="13"><text x="42" y="891" fill="#6b6256">  ≈ NOVELS WRITTEN</text><text x="518" y="891" text-anchor="end" fill="#6b6256">7,330</text></g>
+<g font-size="13"><text x="42" y="911" fill="#211c16">FRESH INPUT (READ)</text><text x="518" y="911" text-anchor="end" fill="#211c16">3,332,157,175</text></g>
+<g font-size="13"><text x="42" y="930" fill="#211c16">CACHE WRITES</text><text x="518" y="930" text-anchor="end" fill="#211c16">2,799,275,206</text></g>
+<g font-size="13"><text x="42" y="949" fill="#211c16">CACHE READS</text><text x="518" y="949" text-anchor="end" fill="#211c16">293,883,963,120</text></g>
 <g font-size="13"><text x="42" y="968" fill="#6b6256">  · CONTEXT RE-READ</text><text x="518" y="968" text-anchor="end" fill="#6b6256">97.7% OF ALL TOK</text></g>
 <g font-size="13"><text x="42" y="988" fill="#211c16">UNCLASSIFIED</text><text x="518" y="988" text-anchor="end" fill="#211c16">22,057,833</text></g>
 <text x="280.0" y="1008" text-anchor="middle" font-size="13" fill="#211c16" xml:space="preserve">━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━</text>
-<g font-size="13"><text x="42" y="1027" fill="#211c16">CALCULATED ESTIMATE</text><text x="518" y="1027" text-anchor="end" fill="#211c16">$164,098.91</text></g>
-<g font-size="13" font-weight="700"><text x="42" y="1046" fill="#211c16">ADJUSTED VALUE</text><text x="518" y="1046" text-anchor="end" fill="#211c16">$237,412.21</text></g>
-<g font-size="13"><text x="42" y="1070" fill="#211c16">AVG / MONTH</text><text x="518" y="1070" text-anchor="end" fill="#211c16">$13,189.57</text></g>
+<g font-size="13"><text x="42" y="1027" fill="#211c16">CALCULATED ESTIMATE</text><text x="518" y="1027" text-anchor="end" fill="#211c16">$164,249.07</text></g>
+<g font-size="13" font-weight="700"><text x="42" y="1046" fill="#211c16">ADJUSTED VALUE</text><text x="518" y="1046" text-anchor="end" fill="#211c16">$237,562.38</text></g>
+<g font-size="13"><text x="42" y="1070" fill="#211c16">AVG / MONTH</text><text x="518" y="1070" text-anchor="end" fill="#211c16">$13,197.91</text></g>
 <text x="280.0" y="1090" text-anchor="middle" font-size="13" fill="#6b6256" xml:space="preserve">───────────────────────────────────</text>
-<text x="280.0" y="1109" text-anchor="middle" font-size="12" fill="#211c16">300,845,911,996 TOKENS.</text>
+<text x="280.0" y="1109" text-anchor="middle" font-size="12" fill="#211c16">300,917,093,501 TOKENS.</text>
 <text x="280.0" y="1128" text-anchor="middle" font-size="12" fill="#211c16">ZERO REGRETS.</text>
-<text x="280.0" y="1150" text-anchor="middle" font-size="14" fill="#211c16"> || |||| || ||| ||| || ||||| || ||||| </text>
-<text x="280.0" y="1166" text-anchor="middle" font-size="10" fill="#6b6256">MMC_20261221_A39E8B</text>
+<text x="280.0" y="1150" text-anchor="middle" font-size="14" fill="#211c16">| |||||| | | |||| || ||||| |||||| ||| </text>
+<text x="280.0" y="1166" text-anchor="middle" font-size="10" fill="#6b6256">MMC_20261221_F9069F</text>
 <text x="280.0" y="1186" text-anchor="middle" font-size="12" fill="#211c16" font-weight="700">★ PAID IN FULL · NO REFUNDS ★</text>
 </svg>
