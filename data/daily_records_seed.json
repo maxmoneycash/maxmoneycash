@@ -1,0 +1,7 @@
+{
+  "note": "One-time seed for scripts/daily_records.py, used only while the published ledger has no records. Computed 2026-12-19 from `turbotokens daily --json --offline --timezone UTC --since 2025-01-01` (local scan; the last day with no recorded tokens was 2026-10-26).",
+  "streakStart": "2026-10-27",
+  "streakEnd": "2026-12-19",
+  "streakComplete": true,
+  "busiestDay": {"period": "2026-12-12", "totalTokens": 6634454798}
+}

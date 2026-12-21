@@ -7,10 +7,44 @@ from common import (
     compact,
     esc,
     money,
+    month_share,
+    recent_agents,
+    share_label,
     shown_value,
-    source_total,
     write_svg,
 )
+
+# CPU/GPU rows: the two agents with the most tokens all-time.
+ENGINE_NAMES = {
+    "claude": "Claude Code (Anthropic)",
+    "codex": "Codex (OpenAI)",
+    "antigravity": "Antigravity (Google)",
+    "gemini": "Gemini CLI (Google)",
+    "cursor": "Cursor",
+    "grok": "Grok Build (xAI)",
+    "kimi": "Kimi Code (Moonshot)",
+    "muse": "Muse",
+    "droid": "Droid (Factory)",
+    "opencode": "OpenCode",
+    "hermes": "Hermes (cloud)",
+}
+
+
+def fit_list(names, sep, limit):
+    """Join names, ending in '+N' instead of running off the card."""
+    for keep in range(len(names), 0, -1):
+        text = sep.join(names[:keep]) + (f"{sep}+{len(names) - keep}" if keep < len(names) else "")
+        if len(text) <= limit:
+            return text
+    return names[0][:limit] if names else ""
+
+
+def host_line(host):
+    """'macOS 26.6 arm64 (Darwin 25.6)' from the scanning Mac."""
+    if not isinstance(host, dict) or not str(host.get("os", "")).startswith("macOS"):
+        return "macOS arm64"
+    kernel = ".".join(str(host.get("kernel", "")).split(".")[:2])
+    return f"{host['os']} {host.get('arch', '')} ({kernel})".replace("  ", " ").replace(" ()", "")
 
 APPLE_ASCII = """\
                     'c.
@@ -59,9 +93,6 @@ def render(gh, tokens):
     totals = tokens["totals"]
     spend, adjusted = shown_value(totals)
     agents = tokens["agents"]
-    cloud_total = source_total(tokens, "cloud")
-    scanned = tokens.get("scan", tokens)["totals"]["totalTokens"]
-    cloud_pct = 100 * cloud_total / scanned if scanned else 0
     as_of = tokens["generated_at"][:16].replace("T", " ")
 
     W = 940
@@ -70,21 +101,33 @@ def render(gh, tokens):
     info_x = 370
     info_lh = 19
     info_y = 88
-    swarm_line = f"zsh + 7 local agents + 8-head cloud swarm"
+
+    # Everything below is read from the ledger, so it moves with the work:
+    # which agents ran this month, the two biggest all-time, the Mac's OS.
+    active = recent_agents(tokens)
+    ranked = sorted(agents, key=lambda n: -(agents[n]["totals"].get("totalTokens") or 0))
+    month = datetime.datetime.strptime(tokens["monthly"][-1]["period"], "%Y-%m").strftime("%b")
+
+    def engine(name):
+        mine, everyone = month_share(tokens, name)
+        share = f", {share_label(mine, everyone)} of {month}" if everyone else ""
+        return f"{ENGINE_NAMES.get(name, name.title())} — {compact(agents[name]['totals'].get('totalTokens') or 0)} tok{share}"
+
     kv = [
-        ("OS", "macOS arm64 (Darwin 25.2)"),
+        ("OS", host_line(tokens.get("host"))),
         ("Host", "github.com/maxmoneycash"),
         ("Kernel", "vibe-driven development"),
         ("Uptime", f"{uptime} on GitHub"),
         ("Packages", f"{user['public_repos']} repos (gh), {gh['stars']} stars"),
-        ("Shell", swarm_line),
-        ("Agents", "claude / codex / kimi / opencode / droid / cursor / grok"),
-        ("CPU", f"Claude swarm — {compact(agents['claude']['totals']['totalTokens'])} tok ({cloud_pct:.0f}% cloud)"),
-        ("GPU", f"Codex (OpenAI) — {compact(agents['codex']['totals']['totalTokens'])} tok"),
+        ("Shell", f"zsh + {len(active)} agent{'' if len(active) == 1 else 's'} active in the last 30 days"),
+        ("Agents", fit_list(active or ranked, " / ", 58)),
+        ("CPU", engine(ranked[0]) if ranked else "-"),
+        ("GPU", engine(ranked[1]) if len(ranked) > 1 else "-"),
         ("Memory", f"{compact(totals['cacheReadTokens'])} cache-read tokens"),
         ("Disk", f"{compact(totals['totalTokens'])} tokens all-time"),
         ("Battery", f"{money(spend)} {'adjusted' if adjusted else 'estimated'} value, still at 100%"),
     ]
+    prompt_agents = fit_list(active or ranked, ",", 64)
 
     rows = [
         f'<text x="{info_x}" y="{info_y}" font-size="14" font-weight="700" '
@@ -174,7 +217,7 @@ def render(gh, tokens):
 {_ascii_block(ascii_x, ascii_y, line_h, 13)}
 {"".join(rows)}
 {dots}
-<text x="42" y="{prompt_y}" font-size="13" fill="{t['muted']}">~ <tspan fill="{t['phosphor']}">❯</tspan> <tspan fill="{t['fg']}">turbotokens --all-time --agents claude,codex,kimi,opencode,droid</tspan><tspan class="cursor" fill="{t['phosphor']}">▍</tspan></text>
+<text x="42" y="{prompt_y}" font-size="13" fill="{t['muted']}">~ <tspan fill="{t['phosphor']}">❯</tspan> <tspan fill="{t['fg']}">turbotokens --all-time --agents {esc(prompt_agents)}</tspan><tspan class="cursor" fill="{t['phosphor']}">▍</tspan></text>
 {"".join(chip_svg)}
 <rect width="{W}" height="{H}" rx="14" fill="url(#scan)"/>
 <rect width="{W}" height="{H}" rx="14" fill="url(#vig)"/>
