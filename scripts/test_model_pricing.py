@@ -175,6 +175,10 @@ class ModelPricingTests(unittest.TestCase):
         self.assertEqual(reference_price("[openclaw] gpt-5.6-sol"), (4, 20, 0.4, 5))
         self.assertEqual(reference_price("gpt-5.5-2026-04-23"), reference_price("gpt-5.5"))
         self.assertEqual(reference_price("gpt-6.1-sol-2026-09-29"), reference_price("gpt-6.1-sol"))
+        for name in ["[openclaw] x-ai/grok-4.7-latest", "GROK-4.7", "grok-4.7-2026-09-01", "grok-4.7-high", "x-ai/grok-4.7-xhigh", "grok-4.7-high-20260901"]:
+            self.assertEqual(reference_price(name), (2, 6, 0.5, 2), name)
+        for name in ["grok-4.7-preview", "grok-4.7-cyber", "grok-4.7-123", "grok-4.7/", "grok-4.7-max", "grok-4.70"]:
+            self.assertNotEqual(reference_price(name), (2, 6, 0.5, 2), name)
         self.assertNotEqual(reference_price("claude-opus-5-50"), (4, 20, 0.2, 5))
         self.assertNotEqual(reference_price("gpt-5.5-pro"), reference_price("gpt-5.5"))
         self.assertNotEqual(reference_price("gpt-6-sol-fast"), reference_price("gpt-6-sol"))

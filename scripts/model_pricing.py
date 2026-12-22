@@ -141,9 +141,9 @@ def model_price(raw, period=None):
             return (1.5, 7.5, 0.15, 1.5)
         if key in MODEL_REFERENCE:
             return MODEL_REFERENCE[key]
-        # The id alone: "[openclaw] x-ai/grok-4.7-latest" is "grok-4.7".
+        # The id alone: "[openclaw] x-ai/grok-4.7-latest" is "grok-4.7". Effort has no price.
         exact = re.sub(r"^\[[^\]]*\]\s*", "", key).rsplit("/", 1)[-1]
-        exact = re.sub(r"-(?:latest|\d{8}|\d{4}-\d{2}-\d{2})$", "", exact)
+        exact = re.sub(r"(?:-(?:extra-low|low|medium|high|xhigh))?(?:-(?:latest|\d{8}|\d{4}-\d{2}-\d{2}))?$", "", exact)
         if exact in MODEL_REFERENCE and "gemini" not in exact:
             return MODEL_REFERENCE[exact]
         normalized = re.sub(r"claude-(\d+(?:[.-]\d+)?)-(opus|sonnet|haiku)",
