@@ -31,7 +31,7 @@ REFERENCE = {
 }
 
 
-# Standard API rates verified 2026-10-27; short-TTL cache writes.
+# Standard API rates verified 2026-12-21; short-TTL cache writes.
 # https://platform.claude.com/docs/en/about-claude/pricing
 # https://developers.openai.com/api/docs/pricing
 # Fable 5.2, Astra 6.2/6.3 and Sol 6.2 use the standard per-token rates
@@ -53,6 +53,8 @@ MODEL_REFERENCE = {
     "grok-composer-2.5-fast": (3, 15, 0.5, 3),
     # https://opencode.ai/docs/console/models
     "big-pickle": (0, 0, 0, 0),
+    "claude-opus-5-6-fast": (8, 40, 0.4, 10),
+    "claude-opus-5-6": (4, 20, 0.2, 5),
     "claude-opus-5-5-fast": (8, 40, 0.4, 10),
     "claude-opus-5-5": (4, 20, 0.2, 5),
     "claude-opus-5-fast": (10, 50, 1, 12.5),
@@ -62,9 +64,11 @@ MODEL_REFERENCE = {
     "claude-opus-4-7": (5, 25, 0.5, 6.25),
     "claude-opus-4-6": (5, 25, 0.5, 6.25),
     "claude-opus-4-5": (5, 25, 0.5, 6.25),
+    "claude-fable-5-2-fast": (16, 80, 0.4, 20),
     "claude-fable-5-2": (8, 40, 0.2, 10),
     "claude-fable-5-1": (10, 50, 0.25, 12.5),
     "claude-fable-5": (10, 50, 1, 12.5),
+    "claude-sonnet-5-6": (2, 10, 0.1, 2.5),
     "claude-sonnet-5-5": (2, 10, 0.1, 2.5),
     "claude-sonnet-5": (2, 10, 0.2, 2.5),
     "claude-haiku-4-5": (1, 5, 0.1, 1.25),
