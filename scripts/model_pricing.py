@@ -86,10 +86,31 @@ MODEL_REFERENCE = {
     # No separate cache-write tariff for these models; use the input rate.
     "gpt-5.5": (5, 30, 0.5, 5),
     "gpt-5.3-codex": (1.75, 14, 0.175, 1.75),
+    # No separate cache-write tariff, so writes use the input rate. The two Pro
+    # models have no cached rate either. Kimi is from LiteLLM; the rest are the
+    # vendors' own pages, short-context tier.
+    "gpt-5.6-terra": (2, 12, 0.2, 2.5),
+    "gpt-5.6-luna": (0.2, 1.2, 0.02, 0.25),
+    "gpt-5.5-pro": (30, 180, 30, 30),
+    "gpt-5.4": (2.5, 15, 0.25, 2.5),
+    "gpt-5.4-pro": (30, 180, 30, 30),
+    "gpt-5.4-mini": (0.75, 4.5, 0.075, 0.75),
+    "gpt-5.4-nano": (0.2, 1.25, 0.02, 0.2),
+    "gpt-5.2": (1.75, 14, 0.175, 1.75),
+    "grok-4.7": (2, 6, 0.5, 2),
+    "grok-4.6": (2, 6, 0.5, 2),
+    "glm-5.4": (1.4, 4.4, 0.26, 1.4),
+    "glm-5.3": (1.4, 4.4, 0.26, 1.4),
+    "glm-5.3-flash": (0.15, 0.5, 0.03, 0.15),
+    "glm-5.2": (1.4, 4.4, 0.26, 1.4),
+    "glm-5.1": (1.4, 4.4, 0.26, 1.4),
+    "glm-5": (1, 3.2, 0.2, 1),
+    "kimi-k3.1-pro": (2, 10, 0.2, 2),
+    "kimi-k3": (3, 15, 0.3, 3),
 }
 
 MODEL_PATTERN = re.compile(
-    r"(?:^|[^a-z0-9])(claude-(?:opus|fable|sonnet|haiku)-\d+(?:[.-]\d+)?(?:-fast)?|gpt-\d+(?:\.\d+)?(?:-(?:astra|sol|terra|luna|codex))?)(?:-(?:\d{8}|\d{4}-\d{2}-\d{2}|thinking(?:-(?:low|medium|high|xhigh|max))?|low|medium|high|xhigh|max))?(?=$|[^a-z0-9.-])"
+    r"(?:^|[^a-z0-9])(claude-(?:opus|fable|sonnet|haiku)-\d+(?:[.-]\d+)?(?:-fast)?|gpt-\d+(?:\.\d+)?(?:-(?:astra|sol|terra|luna|codex))?)(?:-(?:\d{8}|\d{4}-\d{2}-\d{2}|thinking(?:-(?:low|medium|high|xhigh|max))?|extended-thinking|extra-low|low|medium|high|xhigh|max))?(?=$|[^a-z0-9.-])"
 )
 
 
@@ -120,6 +141,11 @@ def model_price(raw, period=None):
             return (1.5, 7.5, 0.15, 1.5)
         if key in MODEL_REFERENCE:
             return MODEL_REFERENCE[key]
+        # The id alone: "[openclaw] x-ai/grok-4.7-latest" is "grok-4.7". Effort has no price.
+        exact = re.sub(r"^\[[^\]]*\]\s*", "", key).rsplit("/", 1)[-1]
+        exact = re.sub(r"(?:-(?:extra-low|low|medium|high|xhigh))?(?:-(?:latest|\d{8}|\d{4}-\d{2}-\d{2}))?$", "", exact)
+        if exact in MODEL_REFERENCE and "gemini" not in exact:
+            return MODEL_REFERENCE[exact]
         normalized = re.sub(r"claude-(\d+(?:[.-]\d+)?)-(opus|sonnet|haiku)",
                             r"claude-\2-\1", raw.lower())
         match = MODEL_PATTERN.search(normalized)
